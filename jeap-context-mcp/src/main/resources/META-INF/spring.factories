@@ -1,0 +1,2 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+  ch.admin.bit.jeap.context.mcp.McpDefaultPropertiesEnvironmentPostProcessor

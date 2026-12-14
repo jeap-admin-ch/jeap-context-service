@@ -1,0 +1,56 @@
+publiccodeYmlVersion: 0.7.0
+name: jeap-context-service
+applicationSuite: jEAP
+softwareVersion: 0.1.0
+releaseDate: 2026-11-03
+url: "https://github.com/jeap-admin-ch/jeap-context-service.git"
+landingURL: "https://github.com/jeap-admin-ch/jeap"
+platforms:
+  - web
+categories:
+  - application-development
+developmentStatus: development
+softwareType: library
+organisation:
+  uri: https://ld.admin.ch/office/V.1.7
+  name: Federal Office of Information Technology, Systems and Telecommunication
+description:
+  en:
+    localisedName: jeap-context-service
+    shortDescription: Indexes the source code and documentation of Git repositories and makes them searchable for agents.
+    longDescription: |
+      The jEAP Context Service indexes the source code and documentation of configured Git repositories and
+      makes them searchable for AI agents and developer tools.
+
+      ## Purpose
+
+      Agents answering implementation and architecture questions need to find and read the relevant source code
+      and documentation of the applications they work on. The indexing service clones the repositories an
+      instance is configured with, splits their content into chunks and stores them for semantic and lexical
+      search.
+
+      ## Key Features
+
+      - **Configured repositories only:** which repositories are indexed is decided by the instance's
+        configuration, never by a client
+      - **Secured API:** the admin API and protected MCP endpoint use separate jEAP resource roles
+
+      ## Usage
+
+      A service instance is created by depending on this template and adding the configuration of its
+      repositories and its security.
+    features:
+      - Searches configured corpora of source code, documentation and configuration
+      - Distributes indexing jobs across replicas using PostgreSQL
+      - Secures its API with jEAP semantic roles
+legal:
+  license: Apache-2.0
+maintenance:
+  type: internal
+  contacts:
+    - name: Federal Office of Information Technology, Systems and Telecommunication FOITT
+      email: jeap-community@bit.admin.ch
+localisation:
+  localisationReady: false
+  availableLanguages:
+    - en

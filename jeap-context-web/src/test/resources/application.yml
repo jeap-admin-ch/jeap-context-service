@@ -1,0 +1,26 @@
+spring:
+  application:
+    name: jeap-context-service-test
+  main:
+    banner-mode: off
+
+jeap:
+  security:
+    oauth2:
+      resourceserver:
+        system-name: jeapcontext
+        authorization-server:
+          # the issuer the tokens of the MCP starter's test support carry
+          issuer: http://localhost/auth
+  mcp:
+    security:
+      resource-uri: https://indexing.test.example.ch/mcp
+  swagger:
+    status: OPEN
+  context:
+    indexing:
+      # no nightly run in the middle of a build: the tests start every run themselves
+      schedule: "-"
+      # small, so that the oversize fixture stays small
+      max-file-size: 64KB
+      chunk-size: 400

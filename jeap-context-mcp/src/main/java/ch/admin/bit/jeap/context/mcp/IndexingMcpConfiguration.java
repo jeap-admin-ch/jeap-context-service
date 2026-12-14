@@ -1,0 +1,20 @@
+package ch.admin.bit.jeap.context.mcp;
+
+import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
+
+/**
+ * The MCP tools. The endpoint, its security and its limits come from the jEAP MCP starter; the server settings are
+ * defaults of this module ({@link McpDefaultPropertiesEnvironmentPostProcessor}).
+ */
+@AutoConfiguration
+@Import({IndexingTools.class, NavigationTools.class})
+public class IndexingMcpConfiguration {
+
+    @Bean
+    Boolean contextAnonymousAccess(Environment environment) {
+        return environment.getProperty("jeap.mcp.security.anonymous-access", Boolean.class, false);
+    }
+}

@@ -1,0 +1,20 @@
+# A local PostgreSQL with pgvector for running the indexing service from the IDE. See docs/getting-started.md.
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: indexing
+      POSTGRES_USER: indexing
+      POSTGRES_PASSWORD: indexing
+    ports:
+      - "5432:5432"
+    volumes:
+      - indexing-db:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U indexing -d indexing" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  indexing-db:
