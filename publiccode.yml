@@ -2,7 +2,7 @@ publiccodeYmlVersion: 0.7.0
 name: jeap-context-service
 applicationSuite: jEAP
 softwareVersion: 0.1.0
-releaseDate: 2026-11-03
+releaseDate: 2026-12-14
 url: "https://github.com/jeap-admin-ch/jeap-context-service.git"
 landingURL: "https://github.com/jeap-admin-ch/jeap"
 platforms:
