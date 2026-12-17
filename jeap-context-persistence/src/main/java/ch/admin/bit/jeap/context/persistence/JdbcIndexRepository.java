@@ -98,11 +98,13 @@ public class JdbcIndexRepository implements IndexRepository {
         transaction.executeWithoutResult(tx -> {
             var rows = jdbc.queryForList("SELECT repository_id FROM repository_state "
                     + "WHERE repository_id = ? AND run_owner = ? FOR UPDATE", String.class, repositoryId, owner);
-            if (!rows.isEmpty()) {
-                action.run();
-            } else {
+            if (rows.isEmpty()) {
                 throw new IllegalStateException("Lost indexing lease for " + repositoryId);
             }
+            action.run();
+            // Heartbeats skip this locked row. Renew at the end of the action, just before releasing the lock.
+            jdbc.update("UPDATE repository_state SET run_started_at = clock_timestamp() "
+                    + "WHERE repository_id = ? AND run_owner = ?", repositoryId, owner);
         });
     }
 

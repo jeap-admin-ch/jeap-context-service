@@ -21,6 +21,7 @@ import javax.sql.DataSource;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -91,19 +92,26 @@ class IndexingQueueIT extends IndexingIntegrationTestBase {
                 }
             }
             var first = queue.claim("worker-a", timeout, ids).orElseThrow();
-            // Expire both timestamps, then hold the first row while the same heartbeat thread renews both owners.
+            var index = new JdbcIndexRepository(jdbc,
+                    new TransactionTemplate(context.getBean(DataSourceTransactionManager.class)), timeout);
+            var revision = index.createRevision(first.repository(), "main", "abc", "chunking", "selection", 1);
             jdbc.update("UPDATE repository_state SET run_started_at = now() - interval '1 hour'");
-            try (var locked = db.getConnection(); var statement = locked.createStatement()) {
-                locked.setAutoCommit(false);
-                statement.execute("SELECT repository_id FROM repository_state WHERE repository_id = 'one' FOR UPDATE");
+            index.whileOwned(first.repository(), first.owner(), () -> {
+                // Heartbeats skip the publishing job and still renew the other worker.
                 CompletableFuture.runAsync(() -> {
                     queue.renew(first.owner());
                     queue.renew(second.owner());
-                }).get(5, TimeUnit.SECONDS);
-                assertThat(queue.claim("contender", timeout, ids)).isEmpty();
-                locked.rollback();
-            }
-            queue.renew(first.owner());
+                }).orTimeout(5, TimeUnit.SECONDS).join();
+                assertThat(CompletableFuture.supplyAsync(() -> queue.claim("contender", timeout, ids))
+                        .orTimeout(5, TimeUnit.SECONDS).join()).isEmpty();
+                index.publish(first.repository(), revision, 0, 0, 0, Map.of());
+            });
+            // No intervening heartbeat: the publication itself must leave a valid lease until finish.
+            assertThat(queue.claim("contender", timeout, ids)).isEmpty();
+            assertThat(jdbc.queryForObject("""
+                    SELECT s.run_started_at > r.finished_at FROM repository_state s
+                    JOIN index_revision r ON r.id = s.active_revision_id WHERE r.id = ?
+                    """, Boolean.class, revision)).isTrue();
             assertThat(first.force()).isTrue();
             assertThat(second.repository()).isNotEqualTo(first.repository());
             assertThat(queue.submit(List.of(one), true, null)).containsEntry("one", Submission.ALREADY_RUNNING);
