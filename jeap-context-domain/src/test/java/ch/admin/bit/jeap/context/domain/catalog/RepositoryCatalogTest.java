@@ -96,6 +96,62 @@ class RepositoryCatalogTest {
     }
 
     @Test
+    void survivingReplicaWithoutSourcesTakesOverDueRemovalWithCronDisabled() {
+        var settings = properties("jeap.context.indexing.schedule", "-");
+        var executor = mock(ScheduledExecutorService.class);
+        var survivor = new RepositoryCatalog(settings, discovery, store, index, metrics, executor);
+        survivor.onApplicationEvent(null);
+        var refresh = ArgumentCaptor.forClass(Runnable.class);
+        verify(executor).scheduleWithFixedDelay(refresh.capture(), eq(1L), eq(1L), eq(TimeUnit.MINUTES));
+
+        var first = catalog(settings);
+        indexed.add("retired");
+        first.discover();
+        first.destroy();
+        refresh.getValue().run();
+        verify(executor, never()).schedule(any(Runnable.class), anyLong(), any());
+        store.advance(Duration.ofHours(24));
+        refresh.getValue().run();
+        var cleanup = ArgumentCaptor.forClass(Runnable.class);
+        verify(executor).schedule(cleanup.capture(), anyLong(), eq(TimeUnit.MILLISECONDS));
+        cleanup.getValue().run();
+        assertThat(indexed).isEmpty();
+    }
+
+    @Test
+    void partialDiscoveryRestartsGraceOnlyForConfirmedRepositories() {
+        var settings = withSource("jeap.context.sources[1].github-organisation", "Other");
+        var other = new AtomicReference<List<DiscoveredRepository>>(List.of(repository("cached")));
+        RepositoryDiscovery sources = source -> {
+            if (SHOP.equals(source.key())) {
+                return discovery.list(source);
+            }
+            if (other.get() == null) {
+                throw new RepositoryDiscovery.DiscoveryException("unavailable");
+            }
+            return RepositoryDiscovery.Found.of(other.get());
+        };
+        var catalog = new RepositoryCatalog(settings, sources, store, index, metrics);
+        indexed.add("shop-portal");
+        answer.set(List.of(repository("stock")));
+        catalog.discover();
+        store.missing.put("other-cached", store.now);
+        store.advance(Duration.ofHours(23));
+        answer.set(List.of(repository("portal")));
+        other.set(null);
+        catalog.discover();
+        assertThat(store.missing).containsOnlyKeys("other-cached");
+
+        store.advance(Duration.ofHours(2));
+        other.set(List.of(repository("cached")));
+        answer.set(List.of(repository("stock")));
+        catalog.discover();
+        assertThat(indexed).contains("shop-portal");
+        assertThat(store.missing).containsEntry("shop-portal", store.now);
+        catalog.destroy();
+    }
+
+    @Test
     void idleReplicaPicksUpAddedAndRemovedRepositoriesFromTheSharedStore() {
         var writer = catalog(withSource());
         var executor = mock(ScheduledExecutorService.class);
@@ -556,6 +612,16 @@ class RepositoryCatalogTest {
             var listing = new Listing(now, found.repositories(), found.unavailable());
             saved.put(source, listing);
             return listing;
+        }
+
+        @Override
+        public boolean removalDue(Duration grace) {
+            return missing.values().stream().anyMatch(since -> !since.plus(grace).isAfter(now));
+        }
+
+        @Override
+        public void clearMissing(Collection<String> repositoryIds) {
+            missing.keySet().removeAll(repositoryIds);
         }
 
         @Override

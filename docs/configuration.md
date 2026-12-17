@@ -164,6 +164,11 @@ longer has, and a discovery scheduled for the end of the grace period removes th
 over all repositories. If a running job still holds the repository lease at that deadline, the catalog retries the cleanup
 after a minute; if a source is unavailable at startup or at that deadline, after one minute, doubling the delay after
 each failed discovery up to one hour - both even with scheduled indexing disabled.
+Every replica checks the database once a minute for overdue repository and source removals, even without configured
+sources. If the replica that scheduled cleanup stops, another replica can run discovery and complete the cleanup.
+When a source fails, repositories confirmed by other sources or explicitly configured have their absence marks cleared.
+Cached listings of failed sources cannot reset the grace period.
+
 The grace period covers a rolling deployment: while replicas with the old and the new
 configuration run side by side, a repository one of them does not know yet is only marked, the next discovery of a
 replica that knows it forgets the mark, and a queued run of it is left to such a replica. The stored listing of a

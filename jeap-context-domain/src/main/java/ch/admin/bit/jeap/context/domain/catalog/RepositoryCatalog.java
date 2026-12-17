@@ -49,8 +49,8 @@ import java.util.function.Consumer;
  * <b>Removal.</b> After every discovery in which every source was listed successfully, an indexed repository the
  * catalog no longer knows - deleted, archived, renamed, excluded, its source or its configuration removed - is
  * recorded as missing, and removed from the index once it has been missing for
- * {@code jeap.context.indexing.removal-grace}. After a discovery in which a source failed, nothing is recorded or
- * removed: the catalog may lack repositories of that source. While a repository waits for the end of its grace period,
+ * {@code jeap.context.indexing.removal-grace}. If a source fails, only confirmed repositories have their absence
+ * marks cleared. While a repository waits for the end of its grace period,
  * a discovery is scheduled for then, so that it is removed without waiting for the next run over all repositories.
  * The grace period also covers replicas with different configurations, as during a rolling deployment: a replica that
  * does not know a repository yet marks it as missing, and the next discovery of a replica that knows it forgets the
@@ -188,14 +188,20 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
     @Override
     public void onApplicationEvent(ApplicationReadyEvent event) {
         executor.execute(this::discoverForRemoval);
-        if (!properties.sources().isEmpty()) {
-            executor.scheduleWithFixedDelay(() -> {
-                try {
-                    refreshStoredListings();
-                } catch (RuntimeException e) {
-                    log.warn("Could not refresh the stored source listings", e);
-                }
-            }, 1, 1, TimeUnit.MINUTES);
+        executor.scheduleWithFixedDelay(this::refreshAndCheckRemovals, 1, 1, TimeUnit.MINUTES);
+    }
+
+    private synchronized void refreshAndCheckRemovals() {
+        try {
+            // The replica that scheduled the follow-up may have stopped. Respect the local retry backoff.
+            if (failedRemovalDiscoveries == 0 && store.removalDue(properties.indexing().removalGrace())) {
+                scheduleDiscovery(Duration.ZERO);
+            }
+            if (!properties.sources().isEmpty()) {
+                refreshStoredListings();
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not refresh the catalog or check for due removals", e);
         }
     }
 
@@ -293,9 +299,8 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
 
     /**
      * Records the indexed repositories the catalog does not know as missing, and removes those missing for longer
-     * than the grace period - one by one, each in transactions of its own. Skipped entirely after a discovery in which
-     * a source failed, and while a source has never been listed: a repository must never be taken for gone because
-     * its source could not be listed.
+     * than the grace period - one by one, each in transactions of its own. A partial discovery neither marks nor removes
+     * repositories because a failed source may still contain them.
      */
     private boolean removeMissing(List<String> failed) {
         Snapshot current = snapshot;
@@ -303,6 +308,10 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
             Duration grace = properties.indexing().removalGrace();
             Instant nextRemoval = store.reconcileSources(sourceKeys(), grace, failed.isEmpty()).orElse(null);
             if (!failed.isEmpty()) {
+                // A cached listing of a failed source is not evidence that its repositories have returned.
+                store.clearMissing(current.repositories().stream()
+                        .filter(repository -> !failed.contains(repository.source()))
+                        .map(KnownRepository::id).toList());
                 log.info("Repositories that are no longer known are not looked for: the discovery of {} failed", failed);
                 return false;
             }

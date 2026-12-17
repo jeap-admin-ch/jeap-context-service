@@ -91,6 +91,7 @@ class RepositoryDiscoveryIT extends IndexingIntegrationTestBase {
         assertThat(jdbc.queryForObject("SELECT missing_since = now() FROM discovery_source WHERE source = ?",
                 Boolean.class, source)).isTrue();
         jdbc.update("UPDATE discovery_source SET missing_since = now() - interval '1 hour' WHERE source = ?", source);
+        assertThat(catalogStore.removalDue(grace)).isTrue();
         var restored = jdbc.queryForList("SELECT source FROM discovery_source", String.class);
         assertThat(catalogStore.reconcileSources(restored, grace, false)).isEmpty();
         assertThat(catalogStore.reconcileSources(configured, grace, true)).isPresent();
@@ -98,6 +99,23 @@ class RepositoryDiscoveryIT extends IndexingIntegrationTestBase {
         jdbc.update("UPDATE discovery_source SET missing_since = now() - interval '16 minutes' WHERE source = ?", source);
         assertThat(catalogStore.reconcileSources(configured, grace, true)).isEmpty();
         assertThat(jdbc.queryForList("SELECT source FROM discovery_source WHERE source = ?", String.class, source)).isEmpty();
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void clearingConfirmedRepositoriesLeavesOtherDeadlinesIntact() {
+        var grace = Duration.ofMinutes(15);
+        jdbc.update("DELETE FROM missing_repository");
+        jdbc.update("UPDATE discovery_source SET missing_since = NULL");
+        jdbc.update("""
+                INSERT INTO missing_repository (repository_id, missing_since)
+                VALUES ('returned', now() - interval '1 hour'), ('recent', now())
+                """);
+        assertThat(catalogStore.removalDue(grace)).isTrue();
+        catalogStore.clearMissing(List.of("returned"));
+        assertThat(catalogStore.removalDue(grace)).isFalse();
+        assertThat(jdbc.queryForList("SELECT repository_id FROM missing_repository", String.class))
+                .containsExactly("recent");
     }
 
     @Test

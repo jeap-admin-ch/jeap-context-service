@@ -17,7 +17,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   each failure up to one hour, also with scheduled indexing disabled; a removal waiting for a running job is retried
   every minute.
 - The grace period for a source starts when discovery first finds it absent from the configuration. Follow-up
-  discoveries handle staggered removal deadlines.
+  discoveries handle staggered removal deadlines. Surviving replicas check for overdue removals every minute.
+  A partial discovery resets the grace period for repositories confirmed present.
 - Scheduled ticks survive a worker restart. Workers claim them before discovery and acknowledge them atomically with
   the queued jobs. A worker whose acknowledgement fails, and a shutdown while the discovery of a tick is still going,
   release the claim, so that another replica takes the tick over at once instead of after `lease-timeout`. All

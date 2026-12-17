@@ -61,6 +61,23 @@ public class JdbcCatalogStore implements CatalogStore {
         return Optional.ofNullable(firstMissing).map(timestamp -> timestamp.toInstant().plus(grace));
     }
 
+    @Override
+    public boolean removalDue(Duration grace) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM missing_repository WHERE missing_since <= now() - (? * interval '1 millisecond')
+                    UNION ALL
+                    SELECT 1 FROM discovery_source WHERE missing_since <= now() - (? * interval '1 millisecond')
+                )
+                """, Boolean.class, grace.toMillis(), grace.toMillis()));
+    }
+
+    @Override
+    public void clearMissing(Collection<String> repositoryIds) {
+        jdbc.update("DELETE FROM missing_repository WHERE repository_id = ANY (?)",
+                (Object) repositoryIds.toArray(String[]::new));
+    }
+
     @RetryOnDatabaseFailover
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @Override
