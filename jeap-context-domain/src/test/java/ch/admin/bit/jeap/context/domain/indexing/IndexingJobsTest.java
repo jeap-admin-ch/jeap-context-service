@@ -59,7 +59,7 @@ class IndexingJobsTest {
     }
 
     @Test
-    void aFailingTickReleasesItsClaimAndAllowsAnAcceptedRepositoryJobToRun() throws Exception {
+    void aFailingTickBacksOffAndAllowsAnAcceptedRepositoryJobToRun() throws Exception {
         var repository = new IndexingProperties.Repository("orders", "https://example.org/orders", null,
                 null, null, null, "applications");
         var catalog = mock(RepositoryCatalog.class);
@@ -76,7 +76,7 @@ class IndexingJobsTest {
                 mock(IndexingMetrics.class), mock(TermStatistics.class))) {
             jobs.onApplicationEvent(mock(ApplicationReadyEvent.class));
             verify(queue, timeout(5000)).finish(accepted);
-            verify(queue, atLeastOnce()).releaseTick(tick);
+            verify(queue, atLeastOnce()).retryTick(tick);
             verify(service).indexClaimed(repository, false, "worker", true);
         }
     }

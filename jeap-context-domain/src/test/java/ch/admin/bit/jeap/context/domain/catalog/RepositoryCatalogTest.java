@@ -461,7 +461,7 @@ class RepositoryCatalogTest {
         var executor = mock(ScheduledExecutorService.class);
         var callbacks = new ArrayDeque<Runnable>();
         when(executor.schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS))).thenAnswer(call -> {
-            assertThat(call.<Long>getArgument(1)).isBetween(1000L, Duration.ofMinutes(2).toMillis());
+            assertThat(call.<Long>getArgument(1)).isBetween(1000L, minutesPlusSlack(2));
             callbacks.add(call.getArgument(0, Runnable.class));
             return mock(ScheduledFuture.class);
         });
@@ -489,17 +489,22 @@ class RepositoryCatalogTest {
     }
 
     @Test
-    void removalRetries_backOffWhileASourceFails_andStartOverOnceItIsListed() {
+    void removalRetriesBackOffAcrossFailedDiscoveryAndBlockedRemoval() {
         var executor = mock(ScheduledExecutorService.class);
         var callbacks = new ArrayDeque<Runnable>();
         var delays = new ArrayList<Long>();
         when(executor.schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS))).thenAnswer(call -> {
             delays.add(call.<Long>getArgument(1));
             callbacks.add(call.getArgument(0, Runnable.class));
-            return mock(ScheduledFuture.class);
+            var pending = mock(ScheduledFuture.class);
+            when(pending.getDelay(TimeUnit.MILLISECONDS)).thenReturn(call.getArgument(1, Long.class));
+            return pending;
         });
         var settings = withSource("jeap.context.indexing.removal-grace", "10s", "jeap.context.indexing.schedule", "-");
         var catalog = new RepositoryCatalog(settings, discovery, store, index, metrics, executor);
+        catalog.onApplicationEvent(null);
+        var refresh = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+        verify(executor).scheduleWithFixedDelay(refresh.capture(), eq(1L), eq(1L), eq(TimeUnit.MINUTES));
         indexed.add("old-configured");
         answer.set(List.of(repository("portal")));
         catalog.discover();
@@ -515,9 +520,9 @@ class RepositoryCatalogTest {
         answer.set(List.of(repository("portal")));
         when(index.remove(eq("old-configured"), any(), any())).thenReturn(IndexRepository.Removal.NOT_REMOVED);
         callbacks.remove().run();
-        answer.set(new RepositoryDiscovery.DiscoveryException("source unavailable"));
         callbacks.remove().run();
-        assertThat(delays).endsWith(minutesPlusSlack(1), minutesPlusSlack(1));
+        refresh.getValue().run();
+        assertThat(delays).endsWith(minutesPlusSlack(8), minutesPlusSlack(16));
     }
 
     @Test

@@ -25,6 +25,9 @@ public interface IndexingQueue {
     /** Gives up a claimed tick, so that another replica takes it over at once instead of after the lease timeout. */
     void releaseTick(Tick tick);
 
+    /** Release a failed tick after a shared backoff period. */
+    void retryTick(Tick tick);
+
     /** Enqueue a scheduled batch and acknowledge its tick in one transaction, if still owned. */
     void finishTick(Tick tick, List<Repository> repositories);
 

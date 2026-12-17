@@ -189,6 +189,23 @@ class IndexingQueueIT extends IndexingIntegrationTestBase {
             assertThat(takenOver.instant()).isEqualTo(held.instant());
             queue.finishTick(held, List.of());
             assertThat(jdbc.queryForObject("SELECT count(*) FROM pending_indexing_tick", Integer.class)).isOne();
+
+            var attempt = takenOver;
+            for (int minutes : List.of(1, 2, 4, 8, 16, 32, 60, 60)) {
+                var before = jdbc.queryForObject("SELECT clock_timestamp()", Timestamp.class).toInstant();
+                queue.retryTick(attempt);
+                queue.releaseTick(attempt);
+                assertThat(queue.claimTick(UUID.randomUUID())).isEmpty();
+                var due = jdbc.queryForObject("SELECT retry_after FROM pending_indexing_tick", Timestamp.class).toInstant();
+                var after = jdbc.queryForObject("SELECT clock_timestamp()", Timestamp.class).toInstant();
+                assertThat(due).isBetween(before.plus(Duration.ofMinutes(minutes)), after.plus(Duration.ofMinutes(minutes)));
+                jdbc.update("UPDATE pending_indexing_tick SET retry_after = now()");
+                attempt = queue.claimTick(UUID.randomUUID()).orElseThrow();
+            }
+            queue.retryTick(attempt);
+            queue.schedule(tick.plusSeconds(120));
+            var next = queue.claimTick(UUID.randomUUID()).orElseThrow();
+            assertThat(next.instant()).isAfter(attempt.instant());
         } finally {
             admin.execute("DROP DATABASE " + database);
         }

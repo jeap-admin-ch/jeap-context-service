@@ -108,9 +108,12 @@ public class IndexingJobs implements ApplicationListener<ApplicationReadyEvent>,
         try {
             queue.finishTick(tick, discoverRepositories());
         } catch (RuntimeException e) {
-            // the claim must not outlive this attempt: another replica takes the tick at once, not after the lease
             try {
-                queue.releaseTick(tick);
+                if (closing) {
+                    queue.releaseTick(tick);
+                } else {
+                    queue.retryTick(tick);
+                }
             } catch (RuntimeException releaseFailure) {
                 e.addSuppressed(releaseFailure);
             }

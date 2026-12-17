@@ -44,7 +44,8 @@ public class JdbcIndexingQueue implements IndexingQueue {
         return jdbc.query("""
                 WITH candidate AS (
                     SELECT tick FROM pending_indexing_tick
-                    WHERE claimed_at IS NULL OR claimed_at <= now() - (? * interval '1 millisecond')
+                    WHERE (retry_after IS NULL OR retry_after <= now())
+                      AND (claimed_at IS NULL OR claimed_at <= now() - (? * interval '1 millisecond'))
                     ORDER BY tick LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
                 UPDATE pending_indexing_tick p SET owner = ?, claimed_at = now()
@@ -67,6 +68,17 @@ public class JdbcIndexingQueue implements IndexingQueue {
     public void releaseTick(Tick tick) {
         jdbc.update("UPDATE pending_indexing_tick SET owner = NULL, claimed_at = NULL WHERE tick = ? AND owner = ?",
                 Timestamp.from(tick.instant()), tick.owner());
+    }
+
+    @Override
+    public void retryTick(Tick tick) {
+        jdbc.update("""
+                UPDATE pending_indexing_tick
+                SET owner = NULL, claimed_at = NULL,
+                    retry_after = clock_timestamp() + least(60, 1 << failures) * interval '1 minute',
+                    failures = least(6, failures + 1)
+                WHERE tick = ? AND owner = ?
+                """, Timestamp.from(tick.instant()), tick.owner());
     }
 
     @Override

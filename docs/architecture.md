@@ -159,7 +159,7 @@ discovery. A full discovery checks whether the repository is still missing befor
 This check runs even when scheduled indexing is disabled.
 
 If a source fails, discovery clears absence marks only for explicitly configured repositories and repositories
-confirmed by successful sources. It creates no new marks and deletes no indexes. After a failed discovery at startup
+confirmed by successful sources. It creates no new marks and deletes no indexes. After a blocked removal or failed discovery at startup
 or during cleanup, the catalog retries after one minute and doubles the delay on each failure up to one hour.
 
 `IndexRepository.remove` takes the repository's lease - a

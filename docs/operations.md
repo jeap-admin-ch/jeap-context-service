@@ -46,7 +46,9 @@ Each repository has one queue entry shared by all replicas. Scheduled and API ru
 Submissions return `ALREADY_QUEUED` or `ALREADY_RUNNING` for work another replica has accepted.
 Workers renew their leases. A surviving worker can reclaim an expired lease after a crash. A replica that shuts down
 waits briefly for its runs to stop and then releases their leases and its claim on a scheduled run whose discovery
-has not ended, so that another replica takes them over at once.
+has not ended, so that another replica takes them over at once. If discovery or submission throws an exception while
+processing a scheduled tick, PostgreSQL delays its next attempt by one minute. Repeated failures double the delay up
+to one hour. Other ticks and queued repository jobs remain eligible.
 
 ## Index everything again
 

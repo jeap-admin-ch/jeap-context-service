@@ -79,7 +79,7 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
     private final ScheduledExecutorService executor;
     private volatile Snapshot snapshot;
     private ScheduledFuture<?> pendingRemoval;
-    private int failedRemovalDiscoveries;
+    private int consecutiveCleanupFailures;
     private volatile Consumer<IndexRepository.Removal> removalListener = removal -> {
     };
 
@@ -198,7 +198,7 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
             }
             // A stale replica can enqueue a job after the last discovery. Recheck against the refreshed catalog
             // and let a full discovery confirm the absence before starting the grace period.
-            if (failedRemovalDiscoveries == 0
+            if (consecutiveCleanupFailures == 0
                     && store.needsReconciliation(properties.indexing().removalGrace(), repositoryIds())) {
                 scheduleDiscovery(Duration.ZERO);
             }
@@ -235,11 +235,7 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
                         skipped.name(), source.key(), skipped.reason(), skipped.id()));
             }
         }
-        boolean done = removeMissing(failed);
-        if (done) {
-            failedRemovalDiscoveries = 0;
-        }
-        return done;
+        return removeMissing(failed);
     }
 
     /** @return whether the source was listed */
@@ -320,6 +316,7 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
             Set<String> missing = new TreeSet<>(index.indexedRepositoryIds());
             missing.removeAll(current.byId().keySet());
             CatalogStore.Missing marks = store.markMissing(missing);
+            boolean blocked = false;
             for (String repositoryId : missing) {
                 Instant since = marks.since().get(repositoryId);
                 Instant due;
@@ -333,10 +330,12 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
                     continue;
                 } else {
                     log.info("Repository {} could not be removed; discovery will be retried", repositoryId);
-                    due = marks.now().plus(REMOVAL_RETRY_DELAY);
+                    blocked = true;
+                    due = marks.now().plus(removalRetryDelay(consecutiveCleanupFailures));
                 }
                 nextRemoval = nextRemoval == null || due.isBefore(nextRemoval) ? due : nextRemoval;
             }
+            consecutiveCleanupFailures = blocked ? consecutiveCleanupFailures + 1 : 0;
             if (nextRemoval != null) {
                 scheduleDiscovery(Duration.between(marks.now(), nextRemoval));
             }
@@ -374,7 +373,7 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
         } catch (RuntimeException e) {
             log.warn("The discovery for the removal of missing repositories failed", e);
         }
-        scheduleDiscovery(removalRetryDelay(failedRemovalDiscoveries++));
+        scheduleDiscovery(removalRetryDelay(consecutiveCleanupFailures++));
     }
 
     /** Doubles with each failed attempt: a source that stays unavailable is not listed every minute. */

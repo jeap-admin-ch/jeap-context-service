@@ -162,8 +162,8 @@ deletes the repository's revisions, files, chunks and symbols in batches, each i
 when the repository is not being indexed. The discovery at startup marks the repositories the new configuration no
 longer has, and a discovery scheduled for the end of the grace period removes them, without waiting for the next run
 over all repositories. If a running job still holds the repository lease at that deadline, the catalog retries the cleanup
-after a minute; if a source is unavailable at startup or at that deadline, after one minute, doubling the delay after
-each failed discovery up to one hour - both even with scheduled indexing disabled.
+after one minute and doubles the delay on each blocked attempt up to one hour. The same backoff applies when a
+source is unavailable at startup or during cleanup, even with scheduled indexing disabled.
 Every replica checks the database once a minute for overdue repository and source removals, even without configured
 sources. If the replica that scheduled cleanup stops, another replica can run discovery and complete the cleanup.
 When a source fails, repositories confirmed by other sources or explicitly configured have their absence marks cleared.
