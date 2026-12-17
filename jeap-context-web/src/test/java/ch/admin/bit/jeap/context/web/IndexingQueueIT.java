@@ -10,10 +10,14 @@ import ch.admin.bit.jeap.context.persistence.JdbcIndexingQueue;
 import ch.admin.bit.jeap.context.testsupport.IndexingIntegrationTestBase;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -40,29 +44,39 @@ class IndexingQueueIT extends IndexingIntegrationTestBase {
     @Autowired
     private JdbcTemplate admin;
 
-    @Test
-    void blockedBatchSubmissionLeavesRunningJobsAvailableForRenewal(@Autowired IndexingQueue queue,
-                                                                    @Autowired DataSource db) throws Exception {
+    @ParameterizedTest(name = "claim committed before submission: {0}")
+    @ValueSource(booleans = {true, false})
+    void blockedBatchSubmissionLeavesRunningJobsAvailableForRenewal(boolean commitBeforeSubmission,
+            @Autowired IndexingQueue queue, @Autowired DataSource db, @Autowired PlatformTransactionManager transactions)
+            throws Exception {
         var running = new Repository("batch-lock-a", "https://example.org/a", null, null, null, null, "apps");
         var waiting = new Repository("batch-lock-b", "https://example.org/b", null, null, null, null, "apps");
         var both = List.of(running, waiting);
-        try (var executor = Executors.newSingleThreadExecutor()) {
+        try (var executor = Executors.newSingleThreadExecutor(); var lock = db.getConnection();
+             var statement = lock.prepareStatement(
+                     "SELECT pg_backend_pid() FROM repository_state WHERE repository_id = ? FOR UPDATE")) {
             queue.submit(both, false, null);
-            var claim = queue.claim("batch-lock-test", Duration.ofMinutes(5), List.of(running.id())).orElseThrow();
-            var before = admin.queryForObject("SELECT run_started_at FROM repository_state WHERE repository_id = ?",
-                    Timestamp.class, running.id());
-            try (var lock = db.getConnection(); var statement = lock.prepareStatement(
-                    "SELECT pg_backend_pid() FROM repository_state WHERE repository_id = ? FOR UPDATE")) {
-                lock.setAutoCommit(false);
-                statement.setString(1, waiting.id());
-                try (var result = statement.executeQuery()) {
-                    assertThat(result.next()).isTrue();
-                    int blocker = result.getInt(1);
+            lock.setAutoCommit(false);
+            statement.setString(1, waiting.id());
+            try (var result = statement.executeQuery()) {
+                assertThat(result.next()).isTrue();
+                int waitingRowBlocker = result.getInt(1);
+                var tx = transactions.getTransaction(TransactionDefinition.withDefaults());
+                try {
+                    var claim = queue.claim("batch-lock-test", Duration.ofMinutes(5), List.of(running.id())).orElseThrow();
+                    var before = admin.queryForObject("SELECT run_started_at FROM repository_state WHERE repository_id = ?",
+                            Timestamp.class, running.id());
+                    int claimBlocker = admin.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                    if (commitBeforeSubmission) {
+                        transactions.commit(tx);
+                    }
                     var submit = executor.submit(() -> queue.submit(both, true, null));
-                    await().atMost(Duration.ofSeconds(5)).until(() -> admin.queryForObject("""
-                            SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                                WHERE datname = current_database() AND ? = ANY(pg_blocking_pids(pid)))
-                            """, Boolean.class, blocker));
+                    if (!commitBeforeSubmission) {
+                        // The submitter saw A queued and is waiting to lock it. Committing now makes it see A running.
+                        awaitBlockedBy(claimBlocker);
+                        transactions.commit(tx);
+                    }
+                    awaitBlockedBy(waitingRowBlocker);
                     queue.renew(claim.owner());
                     assertThat(admin.queryForObject("SELECT run_started_at FROM repository_state WHERE repository_id = ?",
                             Timestamp.class, running.id())).isAfter(before);
@@ -70,12 +84,22 @@ class IndexingQueueIT extends IndexingIntegrationTestBase {
                     assertThat(submit.get(5, TimeUnit.SECONDS)).containsExactlyInAnyOrderEntriesOf(Map.of(
                             running.id(), Submission.ALREADY_RUNNING, waiting.id(), Submission.ALREADY_QUEUED));
                 } finally {
+                    if (!tx.isCompleted()) {
+                        transactions.rollback(tx);
+                    }
                     lock.rollback();
                 }
             }
         } finally {
             admin.update("DELETE FROM repository_state WHERE repository_id IN (?, ?)", running.id(), waiting.id());
         }
+    }
+
+    private void awaitBlockedBy(int blocker) {
+        await().atMost(Duration.ofSeconds(5)).until(() -> admin.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND ? = ANY(pg_blocking_pids(pid)))
+                """, Boolean.class, blocker));
     }
 
     @Test
