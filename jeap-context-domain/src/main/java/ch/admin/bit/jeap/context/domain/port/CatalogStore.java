@@ -22,7 +22,7 @@ public interface CatalogStore {
      */
     Optional<Instant> reconcileSources(Collection<String> configured, Duration grace, boolean discoveryComplete);
 
-    /** A removal is due, or a job for an unknown repository arrived without an absence mark. */
+    /** A removal is due, or an unknown repository has stored state without an absence mark. */
     boolean needsReconciliation(Duration grace, Collection<String> knownRepositoryIds);
 
     /** Forget absence marks only for repositories confirmed present during a partial discovery. */

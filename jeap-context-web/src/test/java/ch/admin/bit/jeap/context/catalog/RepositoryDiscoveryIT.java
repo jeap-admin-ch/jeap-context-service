@@ -1,11 +1,13 @@
 package ch.admin.bit.jeap.context.catalog;
 
+import ch.admin.bit.jeap.context.domain.IndexingProperties.Repository;
 import ch.admin.bit.jeap.context.domain.catalog.KnownRepository;
 import ch.admin.bit.jeap.context.domain.catalog.RepositoryCatalog;
 import ch.admin.bit.jeap.context.domain.catalog.SourceReport;
 import ch.admin.bit.jeap.context.domain.indexing.IndexingService;
 import ch.admin.bit.jeap.context.domain.port.CatalogStore;
 import ch.admin.bit.jeap.context.domain.port.IndexRepository;
+import ch.admin.bit.jeap.context.domain.port.IndexingQueue;
 import ch.admin.bit.jeap.context.domain.port.RepositoryDiscovery;
 import ch.admin.bit.jeap.context.domain.port.RepositoryStatus;
 import ch.admin.bit.jeap.context.domain.port.SearchFilters;
@@ -57,6 +59,8 @@ class RepositoryDiscoveryIT extends IndexingIntegrationTestBase {
     @Autowired
     private HybridSearchService searchService;
     @Autowired
+    private IndexingQueue queue;
+    @Autowired
     private CatalogStore catalogStore;
     @Autowired
     private JdbcTemplate jdbc;
@@ -99,6 +103,29 @@ class RepositoryDiscoveryIT extends IndexingIntegrationTestBase {
         jdbc.update("UPDATE discovery_source SET missing_since = now() - interval '16 minutes' WHERE source = ?", source);
         assertThat(catalogStore.reconcileSources(configured, grace, true)).isEmpty();
         assertThat(jdbc.queryForList("SELECT source FROM discovery_source WHERE source = ?", String.class, source)).isEmpty();
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void aJobFinishedByAStaleReplicaIsDiscoveredAndRemovedAfterGrace() {
+        var repository = new Repository("retired", "https://example.org/retired", null, null, null, null, "apps");
+        var id = repository.id();
+        var grace = Duration.ofHours(24);
+        queue.submit(List.of(repository), false, "schedule");
+        var claim = queue.claim("old-replica", Duration.ofMinutes(5), List.of(id)).orElseThrow();
+        var revision = store.createRevision(id, "main", "abc", "chunking", "selection", 1);
+        store.publish(id, revision, 0, 0, 0, Map.of());
+        assertThat(queue.finish(claim)).isPresent();
+
+        assertThat(catalogStore.needsReconciliation(grace, catalog.repositoryIds())).isTrue();
+        catalog.discover();
+        assertThat(store.indexedRepositoryIds()).contains(id);
+        assertThat(catalogStore.needsReconciliation(grace, catalog.repositoryIds())).isFalse();
+
+        jdbc.update("UPDATE missing_repository SET missing_since = now() - interval '25 hours' WHERE repository_id = ?", id);
+        assertThat(catalogStore.needsReconciliation(grace, catalog.repositoryIds())).isTrue();
+        catalog.discover();
+        assertThat(store.indexedRepositoryIds()).doesNotContain(id);
     }
 
     @Test

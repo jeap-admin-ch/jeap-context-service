@@ -171,8 +171,9 @@ Cached listings of failed sources cannot reset the grace period.
 
 The [upgrade from 0.1.0](operations.md#upgrade-from-010-to-020) requires a separate configuration rollout.
 During a configuration rollout on 0.2.0, a replica marks repositories missing from its catalog. A replica that
-confirms a repository is present clears its mark and can process queued jobs for it. If no replica knows a queued
-repository, the next periodic check triggers discovery to confirm its absence before starting the grace period.
+confirms a repository is present clears its mark and can process queued jobs for it. If a repository with stored state is
+missing from the local catalog, the next periodic check triggers discovery to confirm its absence before starting
+the grace period.
 The same grace period applies to stored source listings, starting when discovery first finds the source absent
 from the configuration. Use `0s` only if all replicas always share the same configuration.
 

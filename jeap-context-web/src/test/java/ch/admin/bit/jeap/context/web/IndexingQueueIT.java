@@ -91,6 +91,19 @@ class IndexingQueueIT extends IndexingIntegrationTestBase {
                 }
             }
             var first = queue.claim("worker-a", timeout, ids).orElseThrow();
+            // Expire both timestamps, then hold the first row while the same heartbeat thread renews both owners.
+            jdbc.update("UPDATE repository_state SET run_started_at = now() - interval '1 hour'");
+            try (var locked = db.getConnection(); var statement = locked.createStatement()) {
+                locked.setAutoCommit(false);
+                statement.execute("SELECT repository_id FROM repository_state WHERE repository_id = 'one' FOR UPDATE");
+                CompletableFuture.runAsync(() -> {
+                    queue.renew(first.owner());
+                    queue.renew(second.owner());
+                }).get(5, TimeUnit.SECONDS);
+                assertThat(queue.claim("contender", timeout, ids)).isEmpty();
+                locked.rollback();
+            }
+            queue.renew(first.owner());
             assertThat(first.force()).isTrue();
             assertThat(second.repository()).isNotEqualTo(first.repository());
             assertThat(queue.submit(List.of(one), true, null)).containsEntry("one", Submission.ALREADY_RUNNING);

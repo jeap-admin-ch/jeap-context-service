@@ -140,7 +140,11 @@ public class JdbcIndexingQueue implements IndexingQueue {
 
     @Override
     public void renew(String owner) {
-        jdbc.update("UPDATE repository_state SET run_started_at = now() WHERE run_owner = ?", owner);
+        jdbc.update("""
+                UPDATE repository_state SET run_started_at = now() WHERE repository_id IN (
+                    SELECT repository_id FROM repository_state WHERE run_owner = ? FOR UPDATE SKIP LOCKED
+                )
+                """, owner);
     }
 
     @Override

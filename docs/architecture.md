@@ -153,8 +153,8 @@ repository IDs in its local catalog. If the catalog changes between claiming and
 returns the job to the queue. A repository's removal deletes its queue entry and ends the batch it was the last of (`IndexRepository.Removal`), and `IndexingJobs`
 records the batch's metrics and counts the term frequencies again.
 
-Every minute, each replica refreshes its catalog and checks for overdue removals and queued jobs for unknown
-repositories without an absence mark. A stale replica can submit such a job after another replica has finished
+Every minute, each replica refreshes its catalog and checks for overdue removals and stored state for unknown
+repositories without an absence mark. A stale replica can submit or finish a job after another replica has finished
 discovery. A full discovery checks whether the repository is still missing before starting its grace period.
 This check runs even when scheduled indexing is disabled.
 
