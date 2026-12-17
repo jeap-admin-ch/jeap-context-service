@@ -193,12 +193,14 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
 
     private synchronized void refreshAndCheckRemovals() {
         try {
-            // The replica that scheduled the follow-up may have stopped. Respect the local retry backoff.
-            if (failedRemovalDiscoveries == 0 && store.removalDue(properties.indexing().removalGrace())) {
-                scheduleDiscovery(Duration.ZERO);
-            }
             if (!properties.sources().isEmpty()) {
                 refreshStoredListings();
+            }
+            // A stale replica can enqueue a job after the last discovery. Recheck against the refreshed catalog
+            // and let a full discovery confirm the absence before starting the grace period.
+            if (failedRemovalDiscoveries == 0
+                    && store.needsReconciliation(properties.indexing().removalGrace(), repositoryIds())) {
+                scheduleDiscovery(Duration.ZERO);
             }
         } catch (RuntimeException e) {
             log.warn("Could not refresh the catalog or check for due removals", e);

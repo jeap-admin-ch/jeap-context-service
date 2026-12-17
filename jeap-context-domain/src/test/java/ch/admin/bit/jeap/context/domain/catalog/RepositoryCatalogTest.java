@@ -152,6 +152,43 @@ class RepositoryCatalogTest {
     }
 
     @Test
+    void jobSubmittedByAStaleReplicaStartsGraceAfterRefreshWithoutCron() {
+        var settings = withSource("jeap.context.indexing.schedule", "-");
+        var writer = catalog(settings);
+        var executor = mock(ScheduledExecutorService.class);
+        var reader = new RepositoryCatalog(settings, discovery, store, index, metrics, executor);
+        var callbacks = new ArrayDeque<Runnable>();
+        when(executor.schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS))).thenAnswer(call -> {
+            callbacks.add(call.getArgument(0, Runnable.class));
+            return mock(ScheduledFuture.class);
+        });
+        answer.set(List.of(repository("stock"), repository("portal")));
+        writer.discover();
+        reader.afterSingletonsInstantiated();
+        reader.onApplicationEvent(null);
+        var refresh = ArgumentCaptor.forClass(Runnable.class);
+        verify(executor).scheduleWithFixedDelay(refresh.capture(), eq(1L), eq(1L), eq(TimeUnit.MINUTES));
+
+        answer.set(List.of(repository("portal")));
+        writer.discover();
+        assertThat(store.missing).isEmpty();
+        var late = reader.repository("shop-stock").orElseThrow().id();
+        indexed.add(late);
+        store.queued.add(late);
+
+        refresh.getValue().run();
+        assertThat(reader.isKnown(late)).isFalse();
+        callbacks.remove().run();
+        assertThat(store.missing).containsEntry(late, store.now);
+        assertThat(indexed).contains(late);
+        store.advance(Duration.ofHours(24));
+        callbacks.remove().run();
+        assertThat(indexed).doesNotContain(late);
+        reader.destroy();
+        writer.destroy();
+    }
+
+    @Test
     void idleReplicaPicksUpAddedAndRemovedRepositoriesFromTheSharedStore() {
         var writer = catalog(withSource());
         var executor = mock(ScheduledExecutorService.class);
@@ -589,6 +626,7 @@ class RepositoryCatalogTest {
         private Instant now = Instant.parse("2026-11-05T12:00:00Z");
         private final Map<String, Listing> saved = new LinkedHashMap<>();
         private final Map<String, Instant> missing = new LinkedHashMap<>();
+        private final Set<String> queued = new LinkedHashSet<>();
         private int markedMissing;
 
         void advance(Duration duration) {
@@ -615,8 +653,9 @@ class RepositoryCatalogTest {
         }
 
         @Override
-        public boolean removalDue(Duration grace) {
-            return missing.values().stream().anyMatch(since -> !since.plus(grace).isAfter(now));
+        public boolean needsReconciliation(Duration grace, Collection<String> knownRepositoryIds) {
+            return missing.values().stream().anyMatch(since -> !since.plus(grace).isAfter(now))
+                    || queued.stream().anyMatch(id -> !knownRepositoryIds.contains(id) && !missing.containsKey(id));
         }
 
         @Override

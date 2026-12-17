@@ -22,8 +22,8 @@ public interface CatalogStore {
      */
     Optional<Instant> reconcileSources(Collection<String> configured, Duration grace, boolean discoveryComplete);
 
-    /** Whether any persisted source or repository absence has reached the grace period on the database clock. */
-    boolean removalDue(Duration grace);
+    /** A removal is due, or a job for an unknown repository arrived without an absence mark. */
+    boolean needsReconciliation(Duration grace, Collection<String> knownRepositoryIds);
 
     /** Forget absence marks only for repositories confirmed present during a partial discovery. */
     void clearMissing(Collection<String> repositoryIds);

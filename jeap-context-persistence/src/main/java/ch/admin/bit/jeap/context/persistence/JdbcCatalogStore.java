@@ -62,14 +62,18 @@ public class JdbcCatalogStore implements CatalogStore {
     }
 
     @Override
-    public boolean removalDue(Duration grace) {
+    public boolean needsReconciliation(Duration grace, Collection<String> knownRepositoryIds) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM missing_repository WHERE missing_since <= now() - (? * interval '1 millisecond')
                     UNION ALL
                     SELECT 1 FROM discovery_source WHERE missing_since <= now() - (? * interval '1 millisecond')
+                    UNION ALL
+                    SELECT 1 FROM repository_state s
+                    WHERE s.queued_at IS NOT NULL AND NOT (s.repository_id = ANY (?))
+                      AND NOT EXISTS (SELECT 1 FROM missing_repository m WHERE m.repository_id = s.repository_id)
                 )
-                """, Boolean.class, grace.toMillis(), grace.toMillis()));
+                """, Boolean.class, grace.toMillis(), grace.toMillis(), knownRepositoryIds.toArray(String[]::new)));
     }
 
     @Override

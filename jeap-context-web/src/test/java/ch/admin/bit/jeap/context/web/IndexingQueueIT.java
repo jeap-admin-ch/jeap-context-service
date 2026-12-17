@@ -4,6 +4,7 @@ import ch.admin.bit.jeap.context.domain.IndexingProperties.Repository;
 import ch.admin.bit.jeap.context.domain.indexing.IndexingJobs.Submission;
 import ch.admin.bit.jeap.context.domain.port.IndexRepository;
 import ch.admin.bit.jeap.context.domain.port.IndexingQueue;
+import ch.admin.bit.jeap.context.persistence.JdbcCatalogStore;
 import ch.admin.bit.jeap.context.persistence.JdbcIndexRepository;
 import ch.admin.bit.jeap.context.persistence.JdbcIndexingQueue;
 import ch.admin.bit.jeap.context.testsupport.IndexingIntegrationTestBase;
@@ -149,7 +150,14 @@ class IndexingQueueIT extends IndexingIntegrationTestBase {
             var timeout = Duration.ofSeconds(30);
             var known = new Repository("known", "https://example.org/known", null, null, null, null, "apps");
             var gone = new Repository("gone", "https://example.org/gone", null, null, null, null, "apps");
+            var catalog = new JdbcCatalogStore(jdbc, new TransactionTemplate(transactions));
+            var grace = Duration.ofMinutes(15);
             queue.submit(List.of(known, gone), false, "schedule");
+            assertThat(catalog.needsReconciliation(grace, List.of("known", "gone"))).isFalse();
+            assertThat(catalog.needsReconciliation(grace, List.of("known"))).isTrue();
+            catalog.markMissing(List.of("gone"));
+            assertThat(catalog.needsReconciliation(grace, List.of("known"))).isFalse();
+            catalog.clearMissing(List.of("gone"));
 
             var first = queue.claim("worker", timeout, List.of("known", "gone")).orElseThrow();
             var second = queue.claim("worker", timeout, List.of("known", "gone")).orElseThrow();

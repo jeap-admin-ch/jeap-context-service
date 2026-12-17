@@ -151,9 +151,18 @@ waits for the end of its grace period, the catalog schedules a discovery for the
 replicas with different configurations during a rolling deployment. Each worker restricts its PostgreSQL claim to
 repository IDs in its local catalog. If the catalog changes between claiming and reading the configuration, the worker
 returns the job to the queue. A repository's removal deletes its queue entry and ends the batch it was the last of (`IndexRepository.Removal`), and `IndexingJobs`
-records the batch's metrics and counts the term frequencies again. After a discovery in
-which a source failed, nothing is recorded or removed; after a failed discovery at startup or while a removal is due,
-the catalog tries again after one minute, doubling the wait after each failed discovery up to one hour. `IndexRepository.remove` takes the repository's lease - a
+records the batch's metrics and counts the term frequencies again.
+
+Every minute, each replica refreshes its catalog and checks for overdue removals and queued jobs for unknown
+repositories without an absence mark. A stale replica can submit such a job after another replica has finished
+discovery. A full discovery checks whether the repository is still missing before starting its grace period.
+This check runs even when scheduled indexing is disabled.
+
+If a source fails, discovery clears absence marks only for explicitly configured repositories and repositories
+confirmed by successful sources. It creates no new marks and deletes no indexes. After a failed discovery at startup
+or during cleanup, the catalog retries after one minute and doubles the delay on each failure up to one hour.
+
+`IndexRepository.remove` takes the repository's lease - a
 repository being indexed is removed after its run -, unpublishes its active revision in one statement, so queries no
 longer see it, then deletes its chunks, references, symbols and files revision by revision in batches of 5000 rows,
 each batch committed on its own, and its revisions and status last. No long transaction, no table lock, nothing in a

@@ -201,6 +201,14 @@ off with `schedule: "-"` and index through the API only (see [Configuration](con
 - [Security](security.md) - the roles of the REST API
 - [Architecture](architecture.md#repository-catalog) - how the catalog, discovery and removal work
 
+## Upgrade from 0.1.0 to 0.2.0
+
+1. Keep repository and source settings unchanged while rolling out 0.2.0 to all replicas.
+2. Confirm that all 0.1.0 workers have stopped. They can acknowledge jobs for unknown repositories without
+   indexing them, remove unconfigured sources immediately and delete indexes with the old default grace of `0s`.
+3. Apply repository and source changes in a separate rollout. Allow enough time for the rollout to finish
+   within `jeap.context.indexing.removal-grace` (default `15m`). Check for an explicit `0s` override before starting.
+
 ## Upgrade an Indexing Service PoC instance
 
 Before starting the Context Service against an existing PoC database, move the configuration from

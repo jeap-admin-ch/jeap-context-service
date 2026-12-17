@@ -169,12 +169,12 @@ sources. If the replica that scheduled cleanup stops, another replica can run di
 When a source fails, repositories confirmed by other sources or explicitly configured have their absence marks cleared.
 Cached listings of failed sources cannot reset the grace period.
 
-The grace period covers a rolling deployment: while replicas with the old and the new
-configuration run side by side, a repository one of them does not know yet is only marked, the next discovery of a
-replica that knows it forgets the mark, and a queued run of it is left to such a replica. The stored listing of a
-source removed from the configuration is deleted after the same period, measured from the first discovery that finds
-it absent. `0s` removes at once, during the
-discovery at startup; use it only if all replicas always run with the same configuration.
+The [upgrade from 0.1.0](operations.md#upgrade-from-010-to-020) requires a separate configuration rollout.
+During a configuration rollout on 0.2.0, a replica marks repositories missing from its catalog. A replica that
+confirms a repository is present clears its mark and can process queued jobs for it. If no replica knows a queued
+repository, the next periodic check triggers discovery to confirm its absence before starting the grace period.
+The same grace period applies to stored source listings, starting when discovery first finds the source absent
+from the configuration. Use `0s` only if all replicas always share the same configuration.
 
 **Empty repositories.** A repository without any commit - created, nothing pushed yet - is not a failure: its run
 ends with the outcome `EMPTY`, records nothing to index, and is tried again on the next run. This holds for listed and
