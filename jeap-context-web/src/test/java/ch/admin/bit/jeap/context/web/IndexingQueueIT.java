@@ -2,7 +2,9 @@ package ch.admin.bit.jeap.context.web;
 
 import ch.admin.bit.jeap.context.domain.IndexingProperties.Repository;
 import ch.admin.bit.jeap.context.domain.indexing.IndexingJobs.Submission;
+import ch.admin.bit.jeap.context.domain.port.IndexRepository;
 import ch.admin.bit.jeap.context.domain.port.IndexingQueue;
+import ch.admin.bit.jeap.context.persistence.JdbcIndexRepository;
 import ch.admin.bit.jeap.context.persistence.JdbcIndexingQueue;
 import ch.admin.bit.jeap.context.testsupport.IndexingIntegrationTestBase;
 import org.flywaydb.core.Flyway;
@@ -12,6 +14,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.time.Duration;
@@ -22,6 +25,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class IndexingQueueIT extends IndexingIntegrationTestBase {
     @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods = false)
@@ -45,43 +49,128 @@ class IndexingQueueIT extends IndexingIntegrationTestBase {
             context.refresh();
             var queue = context.getBean(IndexingQueue.class);
             var timeout = Duration.ofSeconds(30);
+            var ids = List.of("one", "two");
             var tick = Instant.now();
             var one = new Repository("one", "https://example.org/one", null, null, null, null, "apps");
             var two = new Repository("two", "https://example.org/two", null, null, null, null, "infra");
-            assertThat(queue.submit(List.of(one, two), false, "schedule", tick)).hasSize(2);
-            assertThat(queue.submit(List.of(one, two), false, "schedule", tick)).isEmpty();
-            assertThat(queue.submit(List.of(one), true, null, null)).containsEntry("one", Submission.ALREADY_QUEUED);
+            queue.schedule(tick);
+            var lost = queue.claimTick(UUID.randomUUID()).orElseThrow();
+            queue.schedule(tick);
+            assertThat(queue.claimTick(UUID.randomUUID())).isEmpty();
+            jdbc.update("UPDATE pending_indexing_tick SET claimed_at = now() - interval '1 hour'");
+            var recovered = queue.claimTick(UUID.randomUUID()).orElseThrow();
+            try (var locked = db.getConnection(); var statement = locked.createStatement()) {
+                locked.setAutoCommit(false);
+                statement.executeUpdate("DELETE FROM pending_indexing_tick");
+                CompletableFuture.runAsync(() -> queue.renewTick(recovered)).get(5, TimeUnit.SECONDS);
+                locked.rollback();
+            }
+            queue.finishTick(lost, List.of(one));
+            assertThat(queue.claim("worker", timeout, ids)).isEmpty();
+            jdbc.execute("ALTER TABLE repository_state ADD CONSTRAINT reject_two CHECK (repository_id <> 'two')");
+            assertThatThrownBy(() -> queue.finishTick(recovered, List.of(one, two)))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            assertThat(queue.claim("worker", timeout, ids)).isEmpty();
+            jdbc.execute("ALTER TABLE repository_state DROP CONSTRAINT reject_two");
+            queue.finishTick(recovered, List.of(one, two));
+            queue.schedule(tick);
+            assertThat(queue.claimTick(UUID.randomUUID())).isEmpty();
+            assertThat(queue.submit(List.of(one), true, null)).containsEntry("one", Submission.ALREADY_QUEUED);
             IndexingQueue.Claim second;
             // Hold the first queue row on a separate connection while another replica claims work.
             try (var locked = db.getConnection()) {
                 locked.setAutoCommit(false);
                 try (var statement = locked.prepareStatement("SELECT repository_id FROM repository_state WHERE repository_id = 'one' FOR UPDATE")) {
                     statement.execute();
-                    second = CompletableFuture.supplyAsync(() -> queue.claim("worker-b", timeout).orElseThrow())
+                    second = CompletableFuture.supplyAsync(() -> queue.claim("worker-b", timeout, ids).orElseThrow())
                             .get(5, TimeUnit.SECONDS);
                     assertThat(second.repository()).isEqualTo("two");
                 } finally {
                     locked.rollback();
                 }
             }
-            var first = queue.claim("worker-a", timeout).orElseThrow();
+            var first = queue.claim("worker-a", timeout, ids).orElseThrow();
             assertThat(first.force()).isTrue();
             assertThat(second.repository()).isNotEqualTo(first.repository());
-            assertThat(queue.submit(List.of(one), true, null, null)).containsEntry("one", Submission.ALREADY_RUNNING);
-            assertThat(queue.claim("worker-c", timeout)).isEmpty();
+            assertThat(queue.submit(List.of(one), true, null)).containsEntry("one", Submission.ALREADY_RUNNING);
+            assertThat(queue.claim("worker-c", timeout, ids)).isEmpty();
             jdbc.update("UPDATE repository_state SET run_started_at = now() - interval '1 hour' WHERE run_owner = 'worker-a'");
-            assertThat(queue.submit(List.of(one), true, null, null)).containsEntry("one", Submission.ALREADY_QUEUED);
-            var retry = queue.claim("worker-c", timeout).orElseThrow();
+            assertThat(queue.submit(List.of(one), true, null)).containsEntry("one", Submission.ALREADY_QUEUED);
+            var retry = queue.claim("worker-c", timeout, ids).orElseThrow();
             assertThat(retry.repository()).isEqualTo(first.repository());
             assertThat(queue.finish(first)).isEmpty();
             assertThat(queue.finish(second)).isEmpty();
             assertThat(queue.finish(retry)).get().extracting(IndexingQueue.CompletedBatch::trigger).isEqualTo("schedule");
-            assertThat(queue.claim("worker-b", timeout)).isEmpty();
+            assertThat(queue.claim("worker-b", timeout, ids)).isEmpty();
             jdbc.update("UPDATE repository_state SET run_state = 'RUNNING', run_started_at = now() - interval '1 day' WHERE repository_id = 'one'");
-            assertThat(queue.submit(List.of(one), false, null, null)).containsEntry("one", Submission.ACCEPTED);
-            assertThat(queue.claim("after-upgrade", timeout)).isPresent();
+            assertThat(queue.submit(List.of(one), false, null)).containsEntry("one", Submission.ACCEPTED);
+            var unknownHere = queue.claim("after-upgrade", timeout, ids).orElseThrow();
+            assertThat(queue.submit(List.of(two), false, null)).containsEntry("two", Submission.ACCEPTED);
+            queue.defer(unknownHere);
+            // A replica with a different catalog skips both jobs without changing their queue position.
+            var queued = jdbc.queryForList("SELECT repository_id, queued_at FROM repository_state ORDER BY repository_id");
+            for (int poll = 0; poll < 2; poll++) {
+                assertThat(queue.claim("unknown-here", timeout, List.of("elsewhere"))).isEmpty();
+            }
+            assertThat(jdbc.queryForList("SELECT repository_id, queued_at FROM repository_state ORDER BY repository_id"))
+                    .isEqualTo(queued);
+            assertThat(queue.claim("other-replica", timeout, List.of("one")).orElseThrow().repository()).isEqualTo("one");
+            assertThat(queue.claim("other-replica", timeout, ids).orElseThrow().repository()).isEqualTo("two");
             assertThat(jdbc.queryForList("SELECT corpus FROM repository_state", String.class))
                     .containsExactlyInAnyOrder("apps", "infra");
+            queue.schedule(tick.plusSeconds(60));
+            var held = queue.claimTick(UUID.randomUUID()).orElseThrow();
+            assertThat(queue.claimTick(UUID.randomUUID())).isEmpty();
+            queue.releaseTick(held);
+            var takenOver = queue.claimTick(UUID.randomUUID()).orElseThrow();
+            assertThat(takenOver.instant()).isEqualTo(held.instant());
+            queue.finishTick(held, List.of());
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM pending_indexing_tick", Integer.class)).isOne();
+        } finally {
+            admin.execute("DROP DATABASE " + database);
+        }
+    }
+
+    @Test
+    void removingTheRepositoryOfTheLastDeferredRequest_endsItsBatch() {
+        String database = "removal_" + UUID.randomUUID().toString().replace("-", "");
+        admin.execute("CREATE DATABASE " + database);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            DataSource db = otherDatabaseAsSuperuser(database);
+            Flyway.configure().dataSource(db).load().migrate();
+            JdbcTemplate jdbc = new JdbcTemplate(db);
+            var transactions = new DataSourceTransactionManager(db);
+            context.register(Transactions.class);
+            context.registerBean(DataSourceTransactionManager.class, () -> transactions);
+            context.registerBean(JdbcIndexingQueue.class, () -> new JdbcIndexingQueue(jdbc, Duration.ofSeconds(30)));
+            context.refresh();
+            var queue = context.getBean(IndexingQueue.class);
+            var index = new JdbcIndexRepository(jdbc, new TransactionTemplate(transactions), Duration.ofSeconds(30));
+            var timeout = Duration.ofSeconds(30);
+            var known = new Repository("known", "https://example.org/known", null, null, null, null, "apps");
+            var gone = new Repository("gone", "https://example.org/gone", null, null, null, null, "apps");
+            queue.submit(List.of(known, gone), false, "schedule");
+
+            var first = queue.claim("worker", timeout, List.of("known", "gone")).orElseThrow();
+            var second = queue.claim("worker", timeout, List.of("known", "gone")).orElseThrow();
+            var deferred = first.repository().equals("gone") ? first : second;
+            queue.defer(deferred);
+            assertThat(queue.finish(deferred == first ? second : first)).isEmpty();
+
+            var since = Instant.parse("2026-01-01T00:00:00Z");
+            assertThat(index.remove("gone", since, timeout).removed()).isFalse();
+            var newMark = since.plusSeconds(10);
+            jdbc.update("INSERT INTO missing_repository(repository_id, missing_since) VALUES ('gone', ?)",
+                    java.sql.Timestamp.from(newMark));
+            assertThat(index.remove("gone", since, timeout).removed()).isFalse();
+            assertThat(index.indexedRepositoryIds()).contains("gone");
+            IndexRepository.Removal removal = index.remove("gone", newMark, timeout);
+
+            assertThat(removal.removed()).isTrue();
+            assertThat(removal.endedBatches()).singleElement()
+                    .extracting(IndexingQueue.CompletedBatch::trigger).isEqualTo("schedule");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM indexing_batch", Integer.class)).isZero();
+            assertThat(index.remove("gone", newMark, timeout).endedBatches()).isEmpty();
         } finally {
             admin.execute("DROP DATABASE " + database);
         }

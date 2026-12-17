@@ -27,15 +27,60 @@ public class JdbcIndexingQueue implements IndexingQueue {
     }
 
     @Override
+    public void schedule(Instant tick) {
+        jdbc.update("""
+                WITH scheduled AS (
+                    INSERT INTO indexing_schedule (singleton, last_tick) VALUES (true, ?)
+                    ON CONFLICT (singleton) DO UPDATE SET last_tick = excluded.last_tick
+                    WHERE indexing_schedule.last_tick < excluded.last_tick
+                    RETURNING last_tick
+                )
+                INSERT INTO pending_indexing_tick (tick) SELECT last_tick FROM scheduled
+                """, Timestamp.from(tick));
+    }
+
+    @Override
+    public Optional<Tick> claimTick(UUID owner) {
+        return jdbc.query("""
+                WITH candidate AS (
+                    SELECT tick FROM pending_indexing_tick
+                    WHERE claimed_at IS NULL OR claimed_at <= now() - (? * interval '1 millisecond')
+                    ORDER BY tick LIMIT 1 FOR UPDATE SKIP LOCKED
+                )
+                UPDATE pending_indexing_tick p SET owner = ?, claimed_at = now()
+                FROM candidate WHERE p.tick = candidate.tick RETURNING p.tick
+                """, (rs, row) -> new Tick(rs.getTimestamp(1).toInstant(), owner),
+                leaseTimeout.toMillis(), owner).stream().findFirst();
+    }
+
+    @Override
+    public void renewTick(Tick tick) {
+        jdbc.update("""
+                UPDATE pending_indexing_tick SET claimed_at = now() WHERE tick IN (
+                    SELECT tick FROM pending_indexing_tick WHERE tick = ? AND owner = ? FOR UPDATE SKIP LOCKED
+                )
+                """,
+                Timestamp.from(tick.instant()), tick.owner());
+    }
+
+    @Override
+    public void releaseTick(Tick tick) {
+        jdbc.update("UPDATE pending_indexing_tick SET owner = NULL, claimed_at = NULL WHERE tick = ? AND owner = ?",
+                Timestamp.from(tick.instant()), tick.owner());
+    }
+
+    @Override
     @Transactional
-    public Map<String, Submission> submit(List<Repository> repositories, boolean force, String trigger, Instant tick) {
-        if (tick != null && jdbc.update("""
-                INSERT INTO indexing_schedule VALUES (true, ?)
-                ON CONFLICT (singleton) DO UPDATE SET last_tick = excluded.last_tick
-                WHERE indexing_schedule.last_tick < excluded.last_tick
-                """, Timestamp.from(tick)) == 0) {
-            return Map.of();
+    public void finishTick(Tick tick, List<Repository> repositories) {
+        if (jdbc.update("DELETE FROM pending_indexing_tick WHERE tick = ? AND owner = ?",
+                Timestamp.from(tick.instant()), tick.owner()) == 1) {
+            submit(repositories, false, "schedule");
         }
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Submission> submit(List<Repository> repositories, boolean force, String trigger) {
         UUID batch = null;
         if (trigger != null) {
             batch = UUID.randomUUID();
@@ -71,11 +116,14 @@ public class JdbcIndexingQueue implements IndexingQueue {
 
     @Override
     @Transactional
-    public Optional<Claim> claim(String owner, Duration timeout) {
+    public Optional<Claim> claim(String owner, Duration timeout, List<String> repositoryIds) {
+        if (repositoryIds.isEmpty()) {
+            return Optional.empty();
+        }
         var claims = jdbc.query("""
                 WITH candidate AS (
                     SELECT repository_id FROM repository_state
-                    WHERE queued_at IS NOT NULL AND (run_state <> 'RUNNING' OR
+                    WHERE queued_at IS NOT NULL AND repository_id = ANY (?) AND (run_state <> 'RUNNING' OR
                         run_started_at <= now() - (? * interval '1 millisecond'))
                     ORDER BY queued_at, repository_id LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
@@ -83,7 +131,7 @@ public class JdbcIndexingQueue implements IndexingQueue {
                 FROM candidate WHERE s.repository_id = candidate.repository_id
                 RETURNING s.repository_id, s.force_index, s.batch_id
                 """, (rs, i) -> new Claim(rs.getString(1), rs.getBoolean(2), owner, rs.getObject(3, UUID.class)),
-                timeout.toMillis(), owner);
+                repositoryIds.toArray(String[]::new), timeout.toMillis(), owner);
         claims.stream().filter(job -> job.batch() != null).forEach(job ->
                 jdbc.update("UPDATE indexing_batch SET started_at = now() WHERE id = ? AND started_at IS NULL",
                         job.batch()));
@@ -114,6 +162,14 @@ public class JdbcIndexingQueue implements IndexingQueue {
                 RETURNING trigger_name, (extract(epoch FROM (clock_timestamp() - started_at)) * 1000)::bigint, published
                 """, (rs, i) -> new CompletedBatch(rs.getString(1), Duration.ofMillis(rs.getLong(2)), rs.getBoolean(3)),
                 claim.batch(), claim.batch()).stream().findFirst();
+    }
+
+    @Override
+    public void defer(Claim claim) {
+        jdbc.update("""
+                UPDATE repository_state SET run_state = 'IDLE', run_owner = NULL, queued_at = clock_timestamp()
+                WHERE repository_id = ? AND run_owner = ?
+                """, claim.repository(), claim.owner());
     }
 
     @Override

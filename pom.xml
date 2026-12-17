@@ -34,7 +34,7 @@
 
     <artifactId>jeap-context-service</artifactId>
     <name>${project.groupId}:${project.artifactId}</name>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.2.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <properties>
@@ -77,42 +77,42 @@
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-domain</artifactId>
-                <version>0.1.0-SNAPSHOT</version>
+                <version>0.2.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-git</artifactId>
-                <version>0.1.0-SNAPSHOT</version>
+                <version>0.2.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-persistence</artifactId>
-                <version>0.1.0-SNAPSHOT</version>
+                <version>0.2.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-embedding</artifactId>
-                <version>0.1.0-SNAPSHOT</version>
+                <version>0.2.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-metrics</artifactId>
-                <version>0.1.0-SNAPSHOT</version>
+                <version>0.2.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-mcp</artifactId>
-                <version>0.1.0-SNAPSHOT</version>
+                <version>0.2.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-web</artifactId>
-                <version>0.1.0-SNAPSHOT</version>
+                <version>0.2.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-treesitter</artifactId>
-                <version>0.1.0-SNAPSHOT</version>
+                <version>0.2.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>io.github.bonede</groupId>

@@ -22,7 +22,7 @@ class IndexingScheduleTest {
         IndexingSchedule schedule = new IndexingSchedule(properties("* * * * * *", "America/New_York"), jobs);
         schedule.afterPropertiesSet();
         try {
-            verify(jobs, timeout(Duration.ofSeconds(3).toMillis())).submitAll(org.mockito.ArgumentMatchers.eq(false), org.mockito.ArgumentMatchers.eq(IndexingJobs.Trigger.SCHEDULE), org.mockito.ArgumentMatchers.any(java.time.Instant.class));
+            verify(jobs, timeout(Duration.ofSeconds(3).toMillis())).schedule(org.mockito.ArgumentMatchers.any(java.time.Instant.class));
         } finally {
             schedule.destroy();
         }

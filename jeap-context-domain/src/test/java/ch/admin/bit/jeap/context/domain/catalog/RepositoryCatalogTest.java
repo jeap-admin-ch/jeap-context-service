@@ -7,11 +7,13 @@ import ch.admin.bit.jeap.context.domain.port.IndexingMetrics;
 import ch.admin.bit.jeap.context.domain.port.RepositoryDiscovery;
 import ch.admin.bit.jeap.context.domain.port.RepositoryDiscovery.DiscoveredRepository;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -19,13 +21,20 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -37,7 +46,7 @@ import static org.mockito.Mockito.when;
  */
 class RepositoryCatalogTest {
 
-    private static final String WVS = "github:Example-Services";
+    private static final String SHOP = "github:Example-Services";
 
     private final FakeStore store = new FakeStore();
     private final AtomicReference<Object> answer = new AtomicReference<>(List.of());
@@ -58,7 +67,7 @@ class RepositoryCatalogTest {
 
     RepositoryCatalogTest() {
         when(index.indexedRepositoryIds()).thenAnswer(invocation -> Set.copyOf(indexed));
-        when(index.remove(anyString(), any())).thenAnswer(invocation -> indexed.remove(invocation.<String>getArgument(0)));
+        when(index.remove(anyString(), any(), any())).thenAnswer(invocation -> removal(indexed.remove(invocation.<String>getArgument(0))));
     }
 
     @Test
@@ -66,11 +75,11 @@ class RepositoryCatalogTest {
         RepositoryCatalog catalog = catalog(withSource());
         assertThat(catalog.repositoryIds()).containsExactly("handbook");
 
-        answer.set(List.of(repository("portal"), repository("zoll")));
+        answer.set(List.of(repository("portal"), repository("stock")));
         List<SourceReport> reports = catalog.discover();
 
-        assertThat(catalog.repositoryIds()).containsExactly("handbook", "wvs-portal", "wvs-zoll");
-        assertThat(catalog.repository("wvs-zoll")).get().extracting(KnownRepository::source).isEqualTo(WVS);
+        assertThat(catalog.repositoryIds()).containsExactly("handbook", "shop-portal", "shop-stock");
+        assertThat(catalog.repository("shop-stock")).get().extracting(KnownRepository::source).isEqualTo(SHOP);
         assertThat(catalog.repository("handbook")).get().extracting(KnownRepository::source)
                 .isEqualTo(RepositoryCatalog.CONFIGURED);
         assertThat(catalog.isKnown("unknown")).isFalse();
@@ -81,15 +90,56 @@ class RepositoryCatalogTest {
             assertThat(report.included()).isEqualTo(2);
             assertThat(report.listedAt()).isEqualTo(store.now);
         });
-        assertThat(store.saved.get(WVS).repositories()).hasSize(2);
-        verify(metrics).discoveryCompleted(eq(WVS), eq("SUCCEEDED"), any());
-        verify(metrics).discoveredRepositories(WVS, 2);
+        assertThat(store.saved.get(SHOP).repositories()).hasSize(2);
+        verify(metrics).discoveryCompleted(eq(SHOP), eq("SUCCEEDED"), any());
+        verify(metrics).discoveredRepositories(SHOP, 2);
+    }
+
+    @Test
+    void idleReplicaPicksUpAddedAndRemovedRepositoriesFromTheSharedStore() {
+        var writer = catalog(withSource());
+        var executor = mock(ScheduledExecutorService.class);
+        var reader = new RepositoryCatalog(withSource(), discovery, store, index, metrics, executor);
+        answer.set(List.of(repository("old")));
+        writer.discover();
+        reader.afterSingletonsInstantiated();
+        reader.onApplicationEvent(null);
+        var refresh = ArgumentCaptor.forClass(Runnable.class);
+        verify(executor).scheduleWithFixedDelay(refresh.capture(), eq(1L), eq(1L), eq(TimeUnit.MINUTES));
+        answer.set(List.of(repository("new")));
+        writer.discover();
+        refresh.getValue().run();
+        assertThat(reader.repositoryIds()).containsExactly("handbook", "shop-new");
+    }
+
+    @Test
+    void removalCallbackSchedulesTheRemainingDeadline() {
+        var executor = mock(ScheduledExecutorService.class);
+        doReturn(mock(ScheduledFuture.class)).when(executor)
+                .schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS));
+        var catalog = new RepositoryCatalog(properties(), discovery, store, index, metrics, executor);
+        indexed.add("first");
+        catalog.discover();
+        store.advance(Duration.ofHours(12));
+        indexed.add("second");
+        catalog.discover();
+        var callback = ArgumentCaptor.forClass(Runnable.class);
+        verify(executor).schedule(callback.capture(), eq(Duration.ofHours(24).plusSeconds(5).toMillis()),
+                eq(TimeUnit.MILLISECONDS));
+        store.advance(Duration.ofHours(12));
+        callback.getValue().run();
+        assertThat(indexed).containsExactly("second");
+        verify(executor).schedule(callback.capture(), eq(Duration.ofHours(12).plusSeconds(5).toMillis()),
+                eq(TimeUnit.MILLISECONDS));
+        store.advance(Duration.ofHours(12));
+        callback.getValue().run();
+        assertThat(indexed).isEmpty();
     }
 
     @Test
     void aFailedDiscovery_keepsTheLastListing_neverShrinkingTheCatalog() {
         RepositoryCatalog catalog = catalog(withSource());
-        answer.set(List.of(repository("portal"), repository("zoll")));
+        answer.set(List.of(repository("portal"), repository("stock")));
         catalog.discover();
         Instant listedAt = store.now;
         store.advance(Duration.ofHours(1));
@@ -97,25 +147,25 @@ class RepositoryCatalogTest {
         answer.set(new RepositoryDiscovery.DiscoveryException("GitHub answered 502 to /installation/repositories"));
         List<SourceReport> reports = catalog.discover();
 
-        assertThat(catalog.repositoryIds()).containsExactly("handbook", "wvs-portal", "wvs-zoll");
+        assertThat(catalog.repositoryIds()).containsExactly("handbook", "shop-portal", "shop-stock");
         assertThat(reports).singleElement().satisfies(report -> {
             assertThat(report.lastOutcome()).isEqualTo("FAILED");
             assertThat(report.lastError()).contains("502");
             assertThat(report.listedAt()).isEqualTo(listedAt);
             assertThat(report.included()).isEqualTo(2);
         });
-        verify(metrics).discoveryCompleted(eq(WVS), eq("FAILED"), any());
+        verify(metrics).discoveryCompleted(eq(SHOP), eq("FAILED"), any());
     }
 
     @Test
     void atStartup_theStoredListingsAreKnown_beforeTheFirstDiscovery() {
-        store.saved.put(WVS, new CatalogStore.Listing(Instant.parse("2026-11-04T23:17:00Z"),
+        store.saved.put(SHOP, new CatalogStore.Listing(Instant.parse("2026-11-04T23:17:00Z"),
                 List.of(repository("portal"))));
         RepositoryCatalog catalog = catalog(withSource());
 
         catalog.afterSingletonsInstantiated();
 
-        assertThat(catalog.repositoryIds()).containsExactly("handbook", "wvs-portal");
+        assertThat(catalog.repositoryIds()).containsExactly("handbook", "shop-portal");
         assertThat(catalog.sources()).singleElement().satisfies(report -> {
             assertThat(report.listedAt()).isEqualTo(Instant.parse("2026-11-04T23:17:00Z"));
             assertThat(report.lastOutcome()).isNull();
@@ -128,37 +178,58 @@ class RepositoryCatalogTest {
         answer.set(List.of(repository("portal")));
         catalog.discover();
         store.advance(Duration.ofHours(1));
-        store.saved.put(WVS, new CatalogStore.Listing(store.now, List.of(repository("portal"),
+        store.saved.put(SHOP, new CatalogStore.Listing(store.now, List.of(repository("portal"),
                 repository("new"))));
 
         answer.set(new RepositoryDiscovery.DiscoveryException("timeout"));
         catalog.discover();
 
-        assertThat(catalog.repositoryIds()).containsExactly("handbook", "wvs-new", "wvs-portal");
+        assertThat(catalog.repositoryIds()).containsExactly("handbook", "shop-new", "shop-portal");
     }
 
     @Test
     void aRepositoryThatDisappeared_isRemovedFromTheIndex_onlyAfterTheGracePeriod() {
         RepositoryCatalog catalog = catalog(withSource());
-        answer.set(List.of(repository("portal"), repository("zoll")));
+        answer.set(List.of(repository("portal"), repository("stock")));
         catalog.discover();
-        indexed.addAll(List.of("handbook", "wvs-portal", "wvs-zoll"));
+        indexed.addAll(List.of("handbook", "shop-portal", "shop-stock"));
 
         answer.set(List.of(repository("portal")));
         catalog.discover();
         store.advance(Duration.ofHours(23));
         catalog.discover();
 
-        assertThat(catalog.isKnown("wvs-zoll")).isFalse();
-        assertThat(store.missing).containsOnlyKeys("wvs-zoll");
-        verify(index, never()).remove(anyString(), any());
+        assertThat(catalog.isKnown("shop-stock")).isFalse();
+        assertThat(store.missing).containsOnlyKeys("shop-stock");
+        verify(index, never()).remove(anyString(), any(), any());
 
         store.advance(Duration.ofHours(1));
         catalog.discover();
 
-        verify(index).remove("wvs-zoll", Duration.ofHours(2));
+        verify(index).remove(eq("shop-stock"), any(), eq(Duration.ofHours(2)));
         verify(metrics).repositoryRemoved();
-        assertThat(indexed).containsExactly("handbook", "wvs-portal");
+        assertThat(indexed).containsExactly("handbook", "shop-portal");
+    }
+
+    @Test
+    void aRemoval_isHandedToTheListener_withTheBatchesItEnded() {
+        RepositoryCatalog catalog = catalog(withSource());
+        answer.set(List.of(repository("portal"), repository("stock")));
+        catalog.discover();
+        indexed.addAll(List.of("handbook", "shop-portal", "shop-stock"));
+        List<IndexRepository.Removal> removals = new java.util.ArrayList<>();
+        catalog.onRemoval(removals::add);
+        var ended = new IndexRepository.Removal(true, List.of(
+                new ch.admin.bit.jeap.context.domain.port.IndexingQueue.CompletedBatch("scheduled", Duration.ofMinutes(3), true)));
+        when(index.remove(eq("shop-stock"), any(), any())).thenReturn(ended);
+
+        answer.set(List.of(repository("portal")));
+        catalog.discover();
+        store.advance(Duration.ofHours(24));
+        catalog.discover();
+
+        assertThat(removals).containsExactly(ended);
+        verify(metrics).repositoryRemoved();
     }
 
     @Test
@@ -167,21 +238,21 @@ class RepositoryCatalogTest {
         answer.set(List.of(repository("portal")));
         catalog.discover();
         // a repository no longer configured, of no source
-        indexed.addAll(List.of("handbook", "wvs-portal", "old-configured"));
+        indexed.addAll(List.of("handbook", "shop-portal", "old-configured"));
         store.advance(Duration.ofDays(30));
         int markedBefore = store.markedMissing;
 
         answer.set(new RepositoryDiscovery.DiscoveryException("GitHub answered 401"));
         catalog.discover();
 
-        verify(index, never()).remove(anyString(), any());
+        verify(index, never()).remove(anyString(), any(), any());
         assertThat(store.markedMissing).isEqualTo(markedBefore);
     }
 
     @Test
     void whileASourceWasNeverListed_nothingIsRemoved() {
         RepositoryCatalog catalog = catalog(withSource("jeap.context.indexing.removal-grace", "0s"));
-        indexed.addAll(List.of("handbook", "wvs-portal"));
+        indexed.addAll(List.of("handbook", "shop-portal"));
         answer.set(new RepositoryDiscovery.DiscoveryException("GitHub answered 404"));
 
         catalog.discover();
@@ -189,7 +260,7 @@ class RepositoryCatalogTest {
         catalog.discover();
 
         assertThat(catalog.repositoryIds()).containsExactly("handbook");
-        verify(index, never()).remove(anyString(), any());
+        verify(index, never()).remove(anyString(), any(), any());
     }
 
     @Test
@@ -201,20 +272,20 @@ class RepositoryCatalogTest {
         store.advance(Duration.ofHours(24));
         catalog.discover();
 
-        verify(index).remove(eq("old-configured"), any());
+        verify(index).remove(eq("old-configured"), any(), any());
         assertThat(indexed).containsExactly("handbook");
     }
 
     @Test
     void aRepositoryKnownAgain_isForgotten_andItsGracePeriodStartsAnew() {
         RepositoryCatalog catalog = catalog(withSource());
-        indexed.addAll(List.of("handbook", "wvs-zoll"));
+        indexed.addAll(List.of("handbook", "shop-stock"));
         answer.set(List.of());
         catalog.discover();
-        Instant firstMissed = store.missing.get("wvs-zoll");
+        Instant firstMissed = store.missing.get("shop-stock");
         store.advance(Duration.ofHours(20));
 
-        answer.set(List.of(repository("zoll")));
+        answer.set(List.of(repository("stock")));
         catalog.discover();
         assertThat(store.missing).isEmpty();
 
@@ -222,16 +293,16 @@ class RepositoryCatalogTest {
         answer.set(List.of(repository("portal")));
         catalog.discover();
 
-        assertThat(store.missing.get("wvs-zoll")).isAfter(firstMissed);
-        verify(index, never()).remove(anyString(), any());
+        assertThat(store.missing.get("shop-stock")).isAfter(firstMissed);
+        verify(index, never()).remove(anyString(), any(), any());
     }
 
     @Test
     void anEmptyListing_ofASourceThatHadRepositories_countsAsFailed_andRemovesNothing() {
         RepositoryCatalog catalog = catalog(withSource("jeap.context.indexing.removal-grace", "0s"));
-        answer.set(List.of(repository("portal"), repository("zoll")));
+        answer.set(List.of(repository("portal"), repository("stock")));
         catalog.discover();
-        indexed.addAll(List.of("handbook", "wvs-portal", "wvs-zoll", "old-configured"));
+        indexed.addAll(List.of("handbook", "shop-portal", "shop-stock", "old-configured"));
 
         answer.set(List.of());
         List<SourceReport> reports = catalog.discover();
@@ -241,22 +312,22 @@ class RepositoryCatalogTest {
             assertThat(report.lastError()).isEqualTo("The listing is empty, while the last one had 2 repositories");
             assertThat(report.included()).isEqualTo(2);
         });
-        assertThat(catalog.repositoryIds()).containsExactly("handbook", "wvs-portal", "wvs-zoll");
-        assertThat(store.saved.get(WVS).repositories()).hasSize(2);
-        verify(metrics).discoveryCompleted(eq(WVS), eq("FAILED"), any());
-        verify(index, never()).remove(anyString(), any());
+        assertThat(catalog.repositoryIds()).containsExactly("handbook", "shop-portal", "shop-stock");
+        assertThat(store.saved.get(SHOP).repositories()).hasSize(2);
+        verify(metrics).discoveryCompleted(eq(SHOP), eq("FAILED"), any());
+        verify(index, never()).remove(anyString(), any(), any());
     }
 
     @Test
     void anEmptyListing_isJudgedAgainstTheListingStoredByAnyInstance() {
-        store.saved.put(WVS, new CatalogStore.Listing(store.now, List.of(repository("portal"))));
+        store.saved.put(SHOP, new CatalogStore.Listing(store.now, List.of(repository("portal"))));
         // the stored listings are not taken over at startup, e.g. because the database could not be read then
         RepositoryCatalog catalog = catalog(withSource());
 
         answer.set(List.of());
 
         assertThat(catalog.discover()).singleElement().extracting(SourceReport::lastOutcome).isEqualTo("FAILED");
-        assertThat(store.saved.get(WVS).repositories()).hasSize(1);
+        assertThat(store.saved.get(SHOP).repositories()).hasSize(1);
     }
 
     @Test
@@ -268,7 +339,7 @@ class RepositoryCatalogTest {
         List<SourceReport> reports = catalog.discover();
 
         assertThat(reports).singleElement().extracting(SourceReport::lastOutcome).isEqualTo("SUCCEEDED");
-        verify(index).remove(eq("old-configured"), any());
+        verify(index).remove(eq("old-configured"), any(), any());
     }
 
     @Test
@@ -280,7 +351,7 @@ class RepositoryCatalogTest {
         List<SourceReport> reports = catalog.discover();
 
         assertThat(reports).singleElement().satisfies(report -> {
-            assertThat(report.source()).isEqualTo(WVS);
+            assertThat(report.source()).isEqualTo(SHOP);
             assertThat(report.kind()).isEqualTo("github");
             assertThat(report.name()).isEqualTo("Example-Services");
             assertThat(report.found()).isEqualTo(2);
@@ -288,20 +359,145 @@ class RepositoryCatalogTest {
             assertThat(report.skipped()).containsExactly(new SourceReport.Skipped("offline", null,
                     "its state is OFFLINE"));
         });
-        assertThat(store.saved.get(WVS).repositories()).extracting(DiscoveredRepository::name)
+        assertThat(store.saved.get(SHOP).repositories()).extracting(DiscoveredRepository::name)
                 .containsExactly("portal");
     }
 
     @Test
-    void aRepositoryHeldByARun_isRemovedLater() {
-        RepositoryCatalog catalog = catalog(properties("jeap.context.indexing.removal-grace", "0s"));
-        indexed.addAll(List.of("handbook", "old-configured"));
-        when(index.remove(eq("old-configured"), any())).thenReturn(false);
-
+    void removalRetriesAfterAFailedDiscoveryAndABusyLease_withoutCron() {
+        var executor = mock(ScheduledExecutorService.class);
+        var callbacks = new ArrayDeque<Runnable>();
+        when(executor.schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS))).thenAnswer(call -> {
+            assertThat(call.<Long>getArgument(1)).isBetween(1000L, Duration.ofMinutes(2).toMillis());
+            callbacks.add(call.getArgument(0, Runnable.class));
+            return mock(ScheduledFuture.class);
+        });
+        var settings = withSource("jeap.context.indexing.removal-grace", "10s", "jeap.context.indexing.schedule", "-");
+        var catalog = new RepositoryCatalog(settings, discovery, store, index, metrics, executor);
+        indexed.add("old-configured");
         catalog.discover();
+        store.advance(Duration.ofSeconds(15));
 
-        verify(metrics, never()).repositoryRemoved();
+        answer.set(new RepositoryDiscovery.DiscoveryException("source unavailable"));
+        callbacks.remove().run();
+        verify(index, never()).remove(anyString(), any(), any());
+
+        answer.set(List.of(repository("portal")));
+        when(index.remove(eq("old-configured"), any(), any())).thenReturn(IndexRepository.Removal.NOT_REMOVED)
+                .thenAnswer(call -> removal(indexed.remove("old-configured")));
+        callbacks.remove().run();
         assertThat(indexed).contains("old-configured");
+        verify(metrics, never()).repositoryRemoved();
+
+        callbacks.remove().run();
+        assertThat(indexed).isEmpty();
+        verify(metrics).repositoryRemoved();
+        assertThat(callbacks).isEmpty();
+    }
+
+    @Test
+    void removalRetries_backOffWhileASourceFails_andStartOverOnceItIsListed() {
+        var executor = mock(ScheduledExecutorService.class);
+        var callbacks = new ArrayDeque<Runnable>();
+        var delays = new ArrayList<Long>();
+        when(executor.schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS))).thenAnswer(call -> {
+            delays.add(call.<Long>getArgument(1));
+            callbacks.add(call.getArgument(0, Runnable.class));
+            return mock(ScheduledFuture.class);
+        });
+        var settings = withSource("jeap.context.indexing.removal-grace", "10s", "jeap.context.indexing.schedule", "-");
+        var catalog = new RepositoryCatalog(settings, discovery, store, index, metrics, executor);
+        indexed.add("old-configured");
+        answer.set(List.of(repository("portal")));
+        catalog.discover();
+        store.advance(Duration.ofSeconds(15));
+        delays.clear();
+
+        answer.set(new RepositoryDiscovery.DiscoveryException("source unavailable"));
+        for (int i = 0; i < 3; i++) {
+            callbacks.remove().run();
+        }
+        assertThat(delays).containsExactly(minutesPlusSlack(1), minutesPlusSlack(2), minutesPlusSlack(4));
+
+        answer.set(List.of(repository("portal")));
+        when(index.remove(eq("old-configured"), any(), any())).thenReturn(IndexRepository.Removal.NOT_REMOVED);
+        callbacks.remove().run();
+        answer.set(new RepositoryDiscovery.DiscoveryException("source unavailable"));
+        callbacks.remove().run();
+        assertThat(delays).endsWith(minutesPlusSlack(1), minutesPlusSlack(1));
+    }
+
+    @Test
+    void aStartupDiscoveryWhoseSourceFails_isRetried_andThenMarksWhatIsMissing() {
+        var executor = mock(ScheduledExecutorService.class);
+        var callbacks = new ArrayDeque<Runnable>();
+        var delays = new ArrayList<Long>();
+        doAnswer(call -> callbacks.add(call.getArgument(0, Runnable.class))).when(executor).execute(any(Runnable.class));
+        when(executor.schedule(any(Runnable.class), anyLong(), eq(TimeUnit.MILLISECONDS))).thenAnswer(call -> {
+            delays.add(call.<Long>getArgument(1));
+            callbacks.add(call.getArgument(0, Runnable.class));
+            return mock(ScheduledFuture.class);
+        });
+        var settings = withSource("jeap.context.indexing.schedule", "-");
+        var catalog = new RepositoryCatalog(settings, discovery, store, index, metrics, executor);
+        indexed.add("old-configured");
+        answer.set(new RepositoryDiscovery.DiscoveryException("source unavailable"));
+
+        catalog.onApplicationEvent(null);
+        callbacks.remove().run();
+        assertThat(store.missing).isEmpty();
+        assertThat(delays).containsExactly(minutesPlusSlack(1));
+
+        answer.set(List.of(repository("portal")));
+        callbacks.remove().run();
+        assertThat(store.missing).containsOnlyKeys("old-configured");
+    }
+
+    @Test
+    void theRemovalRetryDelay_isCappedAtOneHour() {
+        assertThat(RepositoryCatalog.removalRetryDelay(0)).isEqualTo(Duration.ofMinutes(1));
+        assertThat(RepositoryCatalog.removalRetryDelay(5)).isEqualTo(Duration.ofMinutes(32));
+        assertThat(RepositoryCatalog.removalRetryDelay(6)).isEqualTo(Duration.ofHours(1));
+        assertThat(RepositoryCatalog.removalRetryDelay(Integer.MAX_VALUE)).isEqualTo(Duration.ofHours(1));
+    }
+
+    private static long minutesPlusSlack(int minutes) {
+        return Duration.ofMinutes(minutes).plusSeconds(5).toMillis();
+    }
+
+    @Test
+    void refreshingTheSameListingInDatabaseOrderPreservesUnavailableRepositories() {
+        var catalog = catalog(properties("jeap.context.sources[0].bitbucket-project", "SHOP",
+                "jeap.context.sources[0].api-url", "https://example.org"));
+        var portal = repository("portal");
+        var stock = repository("stock");
+        answer.set(new RepositoryDiscovery.Found(List.of(stock, portal),
+                List.of(new RepositoryDiscovery.Unavailable("offline", "its state is OFFLINE"))));
+        var reports = catalog.discover();
+        assertThat(reports).singleElement().satisfies(report -> {
+            assertThat(report.found()).isEqualTo(3);
+            assertThat(report.skipped()).containsExactly(new SourceReport.Skipped("offline", null, "its state is OFFLINE"));
+        });
+
+        store.saved.put(reports.getFirst().source(), new CatalogStore.Listing(store.now, List.of(portal, stock),
+                List.of(new RepositoryDiscovery.Unavailable("offline", "its state is OFFLINE"))));
+        catalog.refreshStoredListings();
+
+        assertThat(catalog.sources()).isEqualTo(reports);
+    }
+
+    @Test
+    void refreshingDropsRepositoriesOfADeletedSource() {
+        var catalog = catalog(withSource());
+        answer.set(List.of(repository("portal")));
+        catalog.discover();
+        assertThat(catalog.isKnown("shop-portal")).isTrue();
+
+        store.saved.clear();
+        catalog.refreshStoredListings();
+
+        assertThat(catalog.repositoryIds()).containsExactly("handbook");
+        assertThat(catalog.sources().getFirst().included()).isZero();
     }
 
     private RepositoryCatalog catalog(IndexingProperties properties) {
@@ -310,7 +506,7 @@ class RepositoryCatalogTest {
 
     private static IndexingProperties withSource(String... more) {
         List<String> values = new ArrayList<>(List.of("jeap.context.sources[0].github-organisation", "Example-Services",
-                "jeap.context.sources[0].id-prefix", "wvs"));
+                "jeap.context.sources[0].id-prefix", "shop"));
         values.addAll(List.of(more));
         return properties(values.toArray(String[]::new));
     }
@@ -328,7 +524,7 @@ class RepositoryCatalogTest {
     }
 
     private static DiscoveredRepository repository(String name) {
-        return new DiscoveredRepository(name, "https://github.com/Example-Services/wvs-" + name + ".git", "main", false,
+        return new DiscoveredRepository(name, "https://github.com/Example-Services/shop-" + name + ".git", "main", false,
                 false);
     }
 
@@ -351,14 +547,15 @@ class RepositoryCatalogTest {
         }
 
         @Override
-        public void removeUnconfiguredSources(Collection<String> configured) {
-            saved.keySet().retainAll(configured);
+        public Optional<Instant> reconcileSources(Collection<String> configured, Duration grace, boolean discoveryComplete) {
+            return Optional.empty();
         }
 
         @Override
-        public Instant saveListing(String source, List<DiscoveredRepository> repositories) {
-            saved.put(source, new Listing(now, repositories));
-            return now;
+        public Listing saveListing(String source, RepositoryDiscovery.Found found) {
+            var listing = new Listing(now, found.repositories(), found.unavailable());
+            saved.put(source, listing);
+            return listing;
         }
 
         @Override
@@ -368,5 +565,9 @@ class RepositoryCatalogTest {
             repositoryIds.forEach(id -> missing.putIfAbsent(id, now));
             return new Missing(now, missing);
         }
+    }
+
+    private static IndexRepository.Removal removal(boolean removed) {
+        return removed ? new IndexRepository.Removal(true, List.of()) : IndexRepository.Removal.NOT_REMOVED;
     }
 }

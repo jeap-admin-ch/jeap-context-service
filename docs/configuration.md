@@ -36,7 +36,7 @@ see [Credentials](#credentials).
 ## Corpora
 
 Set `jeap.context.repositories[n].corpus` or `jeap.context.sources[n].corpus` to a lower-case slug such as
-`dazit-systems` or `dazit-infra`. Discovered repositories inherit the source's corpus. An omitted corpus
+`example-systems` or `example-infra`. Discovered repositories inherit the source's corpus. An omitted corpus
 defaults to `default`. Repository IDs are unique across the instance. Corpus can be used to filter
 search and statistics and to group indexing metrics.
 
@@ -56,7 +56,7 @@ GitHub API or the REST API of the Bitbucket server (Data Center). Sources and th
 | `jeap.context.sources[n].exclude-repositories` | none      | Glob patterns of the repository names not to index, even if included                                       |
 | `jeap.context.sources[n].include-archived`     | `false`   | Index archived repositories too                                                                            |
 | `jeap.context.sources[n].include-forks`        | `false`   | Index forks too                                                                                            |
-| `jeap.context.sources[n].id-prefix`            | its name  | What the id of every repository of the source starts with, e.g. `wvs`; the source's name by default        |
+| `jeap.context.sources[n].id-prefix`            | its name  | What the id of every repository of the source starts with, e.g. `shop`; the source's name by default       |
 | `jeap.context.sources[n].include-patterns`     | none      | Glob patterns of further paths to index in the repositories of the source, as for a repository             |
 | `jeap.context.sources[n].exclude-patterns`     | none      | Glob patterns of further paths not to index in the repositories of the source, as for a repository         |
 
@@ -114,7 +114,7 @@ organisation, `bitbucket-token` for a project.
 
 **Filters.** Archived repositories and forks (on Bitbucket: repositories with an origin) are left out unless the
 source includes them. The repository patterns are globs like the file patterns - `*` any characters, `?` one, `{a,b}`
-one of the alternatives - matched against the **whole** name, ignoring case: `*infra*` leaves out `wvs-infra-config`
+one of the alternatives - matched against the **whole** name, ignoring case: `*infra*` leaves out `shop-infra-config`
 and `Infra`, `infra` only a repository called `infra`. With `include-repositories`, only the repositories matching
 one of them are indexed; `exclude-repositories` wins over it.
 
@@ -124,12 +124,12 @@ either end. The prefix is the source's name unless `id-prefix` replaces it:
 
 | Source                       | `id-prefix` | Repository       | Id                         |
 |------------------------------|-------------|------------------|----------------------------|
-| organisation `Example-Org`      | -           | `orders`     | `example-org-orders`      |
-| organisation `Example-Org`      | `wvs`       | `orders`     | `wvs-orders`           |
+| organisation `Example-Org`   | -           | `orders`         | `example-org-orders`       |
+| organisation `Example-Org`   | `shop`      | `orders`         | `shop-orders`              |
 | organisation `jeap-admin-ch` | -           | `Foo_Bar.js`     | `jeap-admin-ch-foo-bar-js` |
 | Bitbucket project `JEAP`     | -           | `jeap-messaging` | `jeap-jeap-messaging`      |
 
-An `id-prefix` must be a non-empty lower-case slug (`wvs` and `wvs-` are the same). The id is the key of the index, so
+An `id-prefix` must be a non-empty lower-case slug (`shop` and `shop-` are the same). The id is the key of the index, so
 it must stay stable: changing the prefix of a source indexes its repositories again under new ids (and removes the
 old ones after the grace period). Since every source has a prefix of its own, ids collide only between sources whose
 prefixes are the same - e.g. a GitHub organisation and a Bitbucket project of the same name, where repositories were
@@ -155,11 +155,21 @@ configuration: its repositories are then removed after the grace period.
 
 **Removal.** A repository that is neither configured nor discovered any more - deleted, archived, renamed, newly
 excluded, its source or its entry removed from the configuration - disappears at once from the API and the tools, and
-is removed from the index once it has been missing for `jeap.context.indexing.removal-grace` (zero by default),
+is removed from the index once it has been missing for `jeap.context.indexing.removal-grace` (`15m` by default),
 counted from the first discovery that missed it. A repository that comes back within the grace period keeps its
 index. Nothing is removed after a discovery in which a source failed, or while a source was never listed. The removal
 deletes the repository's revisions, files, chunks and symbols in batches, each in a transaction of its own, and runs
-when the repository is not being indexed. The default removes missing repositories during startup discovery. Set a positive grace period to allow temporary removals.
+when the repository is not being indexed. The discovery at startup marks the repositories the new configuration no
+longer has, and a discovery scheduled for the end of the grace period removes them, without waiting for the next run
+over all repositories. If a running job still holds the repository lease at that deadline, the catalog retries the cleanup
+after a minute; if a source is unavailable at startup or at that deadline, after one minute, doubling the delay after
+each failed discovery up to one hour - both even with scheduled indexing disabled.
+The grace period covers a rolling deployment: while replicas with the old and the new
+configuration run side by side, a repository one of them does not know yet is only marked, the next discovery of a
+replica that knows it forgets the mark, and a queued run of it is left to such a replica. The stored listing of a
+source removed from the configuration is deleted after the same period, measured from the first discovery that finds
+it absent. `0s` removes at once, during the
+discovery at startup; use it only if all replicas always run with the same configuration.
 
 **Empty repositories.** A repository without any commit - created, nothing pushed yet - is not a failure: its run
 ends with the outcome `EMPTY`, records nothing to index, and is tried again on the next run. This holds for listed and
@@ -178,17 +188,21 @@ discovered repositories alike.
 | `jeap.context.indexing.exclude-patterns`     | see below       | Glob patterns of the paths never to index; replaces the default list               |
 | `jeap.context.indexing.schedule`             | `0 17 23 * * *` | Spring cron expression on which all repositories are indexed; `-` for none         |
 | `jeap.context.indexing.schedule-zone`        | `Europe/Zurich` | Time zone the schedule is evaluated in                                             |
-| `jeap.context.indexing.removal-grace`        | `0s`            | How long a repository is no longer known before its index is removed               |
+| `jeap.context.indexing.removal-grace`        | `15m`           | How long a repository is no longer known before its index is removed               |
 
 **Leases.** A run holds a lease on its repository, so that no two runs index it at the same time. When an instance
 shuts down - a deployment replaces the task - its runs stop at the next file or embedding batch and end as failed,
-keeping the previous revision, and the leases still held after 20 seconds are released. `lease-timeout` only matters
+keeping the previous revision, and the leases still held after 20 seconds are released, as is the claim on a
+scheduled run whose discovery is still going. `lease-timeout` only matters
 for an instance that disappears without shutting down.
 
 **Schedule.** By default every known repository is indexed every night at 23:17 Swiss time: before midnight,
 so that a long run is done before the next working day, and off the full hour, when other jobs tend to start. The
 zone is fixed rather than taken from the container, which runs in UTC on ECS; daylight saving time is followed. The
-expression has six fields (second, minute, hour, day of month, month, weekday), as for Spring's `@Scheduled`. The database accepts a given scheduled tick once across replicas. Workers share a durable queue and coalesce submissions for the same repository. Each run over all repositories discovers the
+expression has six fields (second, minute, hour, day of month, month, weekday), as for Spring's `@Scheduled`. The
+database persists each scheduled tick once. A worker claims it for discovery and acknowledges it in the same
+transaction that queues the runs. Another worker can recover the tick if the lease expires. Workers share a durable
+queue and coalesce submissions for the same repository. Each run over all repositories discovers the
 [sources](#sources-github-organisations-and-bitbucket-projects) first. To switch the schedule off - and index only through the API - set it
 to `-`:
 
@@ -274,7 +288,7 @@ recomputes the search terms of the reused chunks - nothing is embedded again for
 
 A run that exceeds one of these stops with the outcome `LIMIT_EXCEEDED` and publishes nothing - the previous
 revision stays active, and the status says which limit was hit. An index that silently lacked part of a repository
-would answer wrongly without saying so. The defaults are about ten times the largest repositories measured on Nivel.
+would answer wrongly without saying so. The defaults are about ten times the largest repositories we have measured.
 
 | Property                                         | Default  | Limits                                               |
 |--------------------------------------------------|----------|------------------------------------------------------|

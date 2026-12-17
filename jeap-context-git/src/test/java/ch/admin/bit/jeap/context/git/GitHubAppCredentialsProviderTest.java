@@ -52,7 +52,7 @@ class GitHubAppCredentialsProviderTest {
     @BeforeEach
     void startGitHub() throws Exception {
         server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/repos/Example-Services/wvs-communication-scs/installation", exchange -> {
+        server.createContext("/repos/Example-Services/shop-orders-scs/installation", exchange -> {
             record(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath(),
                     exchange.getRequestHeaders().getFirst("Authorization"));
             respond(exchange, 200, "{\"id\": 4711}");
@@ -87,7 +87,7 @@ class GitHubAppCredentialsProviderTest {
         assertThat(new String(password.getValue())).isEqualTo("ghs_installation_token");
         // the second call is served from the cache
         assertThat(requests).containsExactly(
-                "GET /repos/Example-Services/wvs-communication-scs/installation",
+                "GET /repos/Example-Services/shop-orders-scs/installation",
                 "POST /app/installations/4711/access_tokens");
         assertThat(authorizations).allSatisfy(header -> assertThat(header).startsWith("Bearer "));
     }
@@ -186,7 +186,7 @@ class GitHubAppCredentialsProviderTest {
         GitHubAppCredentialsProvider provider = provider(Instant.now());
 
         assertThatIllegalStateException().isThrownBy(() -> provider.get(
-                        new URIish("https://evil.example.org/Example-Services/wvs-communication-scs.git"),
+                        new URIish("https://evil.example.org/Example-Services/shop-orders-scs.git"),
                         new CredentialItem.Password()))
                 .withMessageContaining("The credentials 'app' are for " + apiUrl())
                 .withMessageContaining("not for https://evil.example.org");
@@ -205,7 +205,7 @@ class GitHubAppCredentialsProviderTest {
     }
 
     private URIish repositoryUri() throws java.net.URISyntaxException {
-        return new URIish(apiUrl() + "/Example-Services/wvs-communication-scs.git");
+        return new URIish(apiUrl() + "/Example-Services/shop-orders-scs.git");
     }
 
     private String apiUrl() {

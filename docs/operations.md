@@ -44,7 +44,9 @@ its repositories are indexed all the same. The scheduled run does the same, see 
 
 Each repository has one queue entry shared by all replicas. Scheduled and API runs can overlap.
 Submissions return `ALREADY_QUEUED` or `ALREADY_RUNNING` for work another replica has accepted.
-Workers renew their leases. A surviving worker can reclaim an expired lease after a crash.
+Workers renew their leases. A surviving worker can reclaim an expired lease after a crash. A replica that shuts down
+waits briefly for its runs to stop and then releases their leases and its claim on a scheduled run whose discovery
+has not ended, so that another replica takes them over at once.
 
 ## Index everything again
 
@@ -120,10 +122,16 @@ Remove its entry from the configuration, or exclude it with a pattern of its sou
 archived or renamed in its source is gone the same way at the next discovery.
 
 The repository disappears at once from the API and the MCP tools. Its index is deleted once it has been missing for
-`jeap.context.indexing.removal-grace` (zero by default). Startup discovery, a run over all repositories or an explicit discovery can trigger cleanup. Set a positive grace period to delay deletion until a later successful discovery.
+`jeap.context.indexing.removal-grace` (`15m` by default): the discovery at startup marks it as missing, and a
+discovery the instance schedules for the end of the grace period deletes it. A run over all repositories or an
+explicit discovery after the grace period deletes it as well. `0s` deletes during the discovery at startup - only for
+instances whose replicas always run with the same configuration, since a replica with an older configuration would
+delete the repositories of a newer one during a rolling deployment.
 
 Nothing is deleted after a discovery in which a source failed, or while a source has never been listed. A source
 whose listing is suddenly empty counts as failed: to empty a source on purpose, remove it from the configuration.
+While a deletion is due and a source fails, the instance discovers again after one minute, then after two, four and
+so on up to one hour, until every source is listed again.
 `jeap.context.repositories.removed` counts the removals (see [Observability](observability.md)).
 
 ## Change a repository's id
@@ -197,8 +205,9 @@ off with `schedule: "-"` and index through the API only (see [Configuration](con
 
 Before starting the Context Service against an existing PoC database, move the configuration from
 `jeap.indexing.*` to `jeap.context.*`, including the complete repository and source lists. The first successful
-discovery removes entries missing from those lists. Set a positive `jeap.context.indexing.removal-grace`
-during the cutover if you need a reconciliation window. Configure the new OAuth roles and stop the old workers
+discovery marks the entries missing from those lists, and they are removed after
+`jeap.context.indexing.removal-grace` (`15m` by default). Set a longer grace period during the cutover if you need a
+longer reconciliation window. Configure the new OAuth roles and stop the old workers
 before starting the new service against the same database.
 
 Flyway retains the checksums of the PoC migrations. The queue migration assigns existing repositories to the

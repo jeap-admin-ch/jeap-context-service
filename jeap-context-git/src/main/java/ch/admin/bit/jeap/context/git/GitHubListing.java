@@ -39,7 +39,7 @@ import java.util.regex.Pattern;
 final class GitHubListing {
 
     static final String API_VERSION = "2022-11-28";
-    /** At 100 repositories a page, 10,000 repositories per organisation - far beyond any organisation on Nivel. */
+    /** At 100 repositories a page, 10,000 repositories per organisation - far beyond the size of typical organisations. */
     static final int MAX_PAGES = 100;
     private static final Pattern NEXT_LINK = Pattern.compile("<([^>]+)>\\s*;\\s*rel=\"next\"");
 

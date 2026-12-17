@@ -4,6 +4,7 @@ import ch.admin.bit.jeap.context.domain.IndexingProperties;
 import ch.admin.bit.jeap.context.domain.catalog.KnownRepository;
 import ch.admin.bit.jeap.context.domain.catalog.RepositoryCatalog;
 import ch.admin.bit.jeap.context.domain.port.IndexingMetrics;
+import ch.admin.bit.jeap.context.domain.port.IndexRepository;
 import ch.admin.bit.jeap.context.domain.port.IndexingQueue;
 import ch.admin.bit.jeap.context.domain.port.IndexingQueue.Claim;
 import ch.admin.bit.jeap.context.domain.search.TermStatistics;
@@ -31,6 +32,8 @@ public class IndexingJobs implements ApplicationListener<ApplicationReadyEvent>,
     public enum Trigger { SCHEDULE, API }
 
     private static final Logger log = LoggerFactory.getLogger(IndexingJobs.class);
+    private static final Duration POLL_INTERVAL = Duration.ofSeconds(1);
+    private static final Duration SHUTDOWN_WAIT = Duration.ofSeconds(20);
     private final RepositoryCatalog catalog;
     private final IndexingService service;
     private final IndexingQueue queue;
@@ -38,8 +41,10 @@ public class IndexingJobs implements ApplicationListener<ApplicationReadyEvent>,
     private final TermStatistics statistics;
     private final IndexingProperties.Indexing settings;
     private final ScheduledExecutorService workers;
-    private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor();
+    private final ScheduledExecutorService heartbeat = Executors.newScheduledThreadPool(2);
     private final Set<String> active = ConcurrentHashMap.newKeySet();
+    private final Set<IndexingQueue.Tick> activeTicks = ConcurrentHashMap.newKeySet();
+    private volatile Duration shutdownWait = SHUTDOWN_WAIT;
     private volatile boolean closing;
 
     public IndexingJobs(IndexingProperties properties, RepositoryCatalog catalog, IndexingService service,
@@ -50,16 +55,24 @@ public class IndexingJobs implements ApplicationListener<ApplicationReadyEvent>,
         this.metrics = metrics;
         this.statistics = statistics;
         this.settings = properties.indexing();
+        catalog.onRemoval(this::removed);
         this.workers = Executors.newScheduledThreadPool(settings.concurrency(),
                 Thread.ofPlatform().name("context-index-", 0).factory());
+    }
+
+    void shutdownWait(Duration shutdownWait) {
+        this.shutdownWait = shutdownWait;
     }
 
     @Override
     public void onApplicationEvent(ApplicationReadyEvent event) {
         long heartbeatMillis = Math.max(1, settings.leaseTimeout().toMillis() / 3);
-        heartbeat.scheduleWithFixedDelay(this::renew, heartbeatMillis, heartbeatMillis, TimeUnit.MILLISECONDS);
+        heartbeat.scheduleWithFixedDelay(() -> renew(active, queue::renew),
+                heartbeatMillis, heartbeatMillis, TimeUnit.MILLISECONDS);
+        heartbeat.scheduleWithFixedDelay(() -> renew(activeTicks, queue::renewTick),
+                heartbeatMillis, heartbeatMillis, TimeUnit.MILLISECONDS);
         for (int i = 0; i < settings.concurrency(); i++) {
-            workers.scheduleWithFixedDelay(this::drain, 0, 1, TimeUnit.SECONDS);
+            workers.scheduleWithFixedDelay(this::drain, 0, POLL_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
         }
     }
 
@@ -68,29 +81,66 @@ public class IndexingJobs implements ApplicationListener<ApplicationReadyEvent>,
             return Submission.BUSY;
         }
         return catalog.repository(repository)
-                .map(entry -> queue.submit(List.of(entry.repository()), force, null, null).get(repository))
+                .map(entry -> queue.submit(List.of(entry.repository()), force, null).get(repository))
                 .orElse(Submission.UNKNOWN_REPOSITORY);
     }
 
-    public Map<String, Submission> submitAll(boolean force, Trigger trigger) {
-        return submitAll(force, trigger, null);
+    void schedule(Instant tick) {
+        queue.schedule(tick);
     }
 
-    Map<String, Submission> submitAll(boolean force, Trigger trigger, Instant tick) {
+    public Map<String, Submission> submitAll(boolean force, Trigger trigger) {
         if (closing) {
             Map<String, Submission> results = new LinkedHashMap<>();
             catalog.repositoryIds().forEach(id -> results.put(id, Submission.BUSY));
             return results;
         }
+        return queue.submit(discoverRepositories(), force, trigger.name().toLowerCase(Locale.ROOT));
+    }
+
+    private List<IndexingProperties.Repository> discoverRepositories() {
         catalog.discover();
-        return queue.submit(catalog.repositories().stream().map(KnownRepository::repository).toList(),
-                force, trigger.name().toLowerCase(Locale.ROOT), tick);
+        return catalog.repositories().stream().map(KnownRepository::repository).toList();
+    }
+
+    private void processTick(IndexingQueue.Tick tick) {
+        activeTicks.add(tick);
+        try {
+            queue.finishTick(tick, discoverRepositories());
+        } catch (RuntimeException e) {
+            // the claim must not outlive this attempt: another replica takes the tick at once, not after the lease
+            try {
+                queue.releaseTick(tick);
+            } catch (RuntimeException releaseFailure) {
+                e.addSuppressed(releaseFailure);
+            }
+            throw e;
+        } finally {
+            activeTicks.remove(tick);
+        }
+    }
+
+    private void processPendingTick() {
+        try {
+            queue.claimTick(UUID.randomUUID()).ifPresent(this::processTick);
+        } catch (RuntimeException e) {
+            log.error("Could not process the scheduled indexing tick", e);
+        }
     }
 
     private void drain() {
+        long nextTickCheck = System.nanoTime();
         try {
             while (!closing) {
-                var claim = queue.claim(UUID.randomUUID().toString(), settings.leaseTimeout());
+                // Keep checking the schedule between jobs even when the repository queue never empties.
+                if (System.nanoTime() - nextTickCheck >= 0) {
+                    processPendingTick();
+                    if (closing) {
+                        return;
+                    }
+                    nextTickCheck = System.nanoTime() + POLL_INTERVAL.toNanos();
+                }
+                var claim = queue.claim(service.newRunOwner(), settings.leaseTimeout(), catalog.repositoryIds());
                 if (claim.isEmpty()) {
                     return;
                 }
@@ -106,19 +156,15 @@ public class IndexingJobs implements ApplicationListener<ApplicationReadyEvent>,
         try {
             var entry = catalog.repository(job.repository());
             if (entry.isEmpty()) {
-                catalog.refreshStoredListings();
-                entry = catalog.repository(job.repository());
+                // The local catalog changed between claiming this job and reading its configuration.
+                queue.defer(job);
+                return;
             }
-            entry.ifPresent(repo -> service.indexClaimed(repo.repository(), job.force(), job.owner(), job.batch() == null));
+            service.indexClaimed(entry.get().repository(), job.force(), job.owner(), job.batch() == null);
             if (closing) {
                 queue.retry(job);
             } else {
-                queue.finish(job).ifPresent(batch -> {
-                    metrics.allRunsCompleted(batch.trigger(), batch.duration());
-                    if (batch.published()) {
-                        statistics.refreshSoon();
-                    }
-                });
+                queue.finish(job).ifPresent(this::completed);
             }
         } catch (RuntimeException e) {
             queue.retry(job);
@@ -128,11 +174,26 @@ public class IndexingJobs implements ApplicationListener<ApplicationReadyEvent>,
         }
     }
 
-    private void renew() {
-        try {
-            active.forEach(queue::renew);
-        } catch (RuntimeException e) {
-            log.error("Could not renew the indexing leases", e);
+    private void completed(IndexingQueue.CompletedBatch batch) {
+        metrics.allRunsCompleted(batch.trigger(), batch.duration());
+        if (batch.published()) {
+            statistics.refreshSoon();
+        }
+    }
+
+    /** A removal changes the term frequencies, and it ends a batch whose last request was a deferred one. */
+    private void removed(IndexRepository.Removal removal) {
+        removal.endedBatches().forEach(batch -> metrics.allRunsCompleted(batch.trigger(), batch.duration()));
+        statistics.refreshSoon();
+    }
+
+    private <T> void renew(Set<T> leases, java.util.function.Consumer<T> renewal) {
+        for (T lease : leases) {
+            try {
+                renewal.accept(lease);
+            } catch (RuntimeException e) {
+                log.error("Could not renew indexing lease {}", lease, e);
+            }
         }
     }
 
@@ -142,11 +203,26 @@ public class IndexingJobs implements ApplicationListener<ApplicationReadyEvent>,
         service.stop();
         workers.shutdown();
         try {
-            if (!workers.awaitTermination(Duration.ofSeconds(20).toMillis(), TimeUnit.MILLISECONDS)) {
+            if (!workers.awaitTermination(shutdownWait.toMillis(), TimeUnit.MILLISECONDS)) {
                 workers.shutdownNow();
+                // a run still waiting, e.g. for a clone, must not lock its repository until the lease timeout
+                service.releaseLeases();
+                releaseTicks();
             }
         } finally {
             heartbeat.shutdownNow();
+        }
+    }
+
+    /** A discovery still waiting, e.g. for a listing, must not hold back the scheduled run until the lease timeout. */
+    private void releaseTicks() {
+        for (IndexingQueue.Tick tick : activeTicks) {
+            try {
+                queue.releaseTick(tick);
+            } catch (RuntimeException e) {
+                log.warn("Could not release the scheduled run of {}; another replica takes it over after the lease "
+                        + "timeout", tick.instant(), e);
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ package ch.admin.bit.jeap.context.persistence;
 
 import ch.admin.bit.jeap.db.tx.RetryOnDatabaseFailover;
 import ch.admin.bit.jeap.context.domain.port.IndexRepository;
+import ch.admin.bit.jeap.context.domain.port.IndexingQueue;
 import ch.admin.bit.jeap.context.domain.port.RepositoryStatus;
 import ch.admin.bit.jeap.context.domain.port.StoredChunk;
 import ch.admin.bit.jeap.context.domain.port.StoredFile;
@@ -445,17 +446,26 @@ public class JdbcIndexRepository implements IndexRepository {
      * {@value #REMOVAL_BATCH} at a time, each batch in a transaction of its own (auto-commit), and the revisions and
      * the status last. The batches use the indexes on {@code revision_id}; nothing scans a whole table. A removal
      * that stops halfway leaves the repository unpublished with part of its rows, and the next removal - the
-     * repository is still unknown - deletes the rest.
+     * repository is still unknown - deletes the rest. Deleting the status ends the batch whose last open request it
+     * was - a request deferred because no replica knows the repository -; the batches without requests go with it.
      */
     @Override
-    public boolean remove(String repositoryId, Duration leaseTimeout) {
+    public Removal remove(String repositoryId, Instant missingSince, Duration leaseTimeout) {
         String owner = "removal/" + UUID.randomUUID();
-        if (!tryAcquire(repositoryId, owner, leaseTimeout)) {
-            return false;
+        List<UUID> revisions = transaction.execute(status -> {
+            var mark = jdbc.queryForList("""
+                    SELECT repository_id FROM missing_repository
+                    WHERE repository_id = ? AND missing_since = ? FOR UPDATE
+                    """, String.class, repositoryId, Timestamp.from(missingSince));
+            if (mark.isEmpty() || !tryAcquire(repositoryId, owner, leaseTimeout)) {
+                return null;
+            }
+            jdbc.update("UPDATE repository_state SET active_revision_id = NULL WHERE repository_id = ?", repositoryId);
+            return jdbc.queryForList("SELECT id FROM index_revision WHERE repository_id = ?", UUID.class, repositoryId);
+        });
+        if (revisions == null) {
+            return Removal.NOT_REMOVED;
         }
-        jdbc.update("UPDATE repository_state SET active_revision_id = NULL WHERE repository_id = ?", repositoryId);
-        List<UUID> revisions = jdbc.queryForList("SELECT id FROM index_revision WHERE repository_id = ?", UUID.class,
-                repositoryId);
         long rows = 0;
         for (UUID revision : revisions) {
             rows += deleteInBatches(
@@ -467,13 +477,25 @@ public class JdbcIndexRepository implements IndexRepository {
             }
             jdbc.update("DELETE FROM index_revision WHERE id = ?", revision);
         }
-        transaction.executeWithoutResult(status -> {
+        List<IndexingQueue.CompletedBatch> ended = transaction.execute(status -> {
+            jdbc.update("DELETE FROM missing_repository WHERE repository_id = ? AND missing_since = ?",
+                    repositoryId, Timestamp.from(missingSince));
+            List<UUID> batch = jdbc.queryForList("""
+                    SELECT batch_id FROM repository_state WHERE repository_id = ? AND run_owner = ? AND batch_id IS NOT NULL
+                    """, UUID.class, repositoryId, owner);
             jdbc.update("DELETE FROM repository_state WHERE repository_id = ? AND run_owner = ?", repositoryId, owner);
-            jdbc.update("DELETE FROM missing_repository WHERE repository_id = ?", repositoryId);
-            jdbc.update("DELETE FROM indexing_batch b WHERE NOT EXISTS (SELECT 1 FROM repository_state s WHERE s.batch_id = b.id)");
+
+            // the lock the last acknowledgement in IndexingQueue.finish takes too: exactly one sees the batch end
+            batch.forEach(id -> jdbc.queryForList("SELECT id FROM indexing_batch WHERE id = ? FOR UPDATE", UUID.class, id));
+            return jdbc.query("""
+                    DELETE FROM indexing_batch b WHERE NOT EXISTS (SELECT 1 FROM repository_state s WHERE s.batch_id = b.id)
+                    RETURNING trigger_name,
+                        coalesce((extract(epoch FROM (clock_timestamp() - started_at)) * 1000)::bigint, 0), published
+                    """, (rs, i) -> new IndexingQueue.CompletedBatch(rs.getString(1), Duration.ofMillis(rs.getLong(2)),
+                    rs.getBoolean(3)));
         });
         log.info("Removed the index of repository {}: {} revisions, {} rows", repositoryId, revisions.size(), rows);
-        return true;
+        return new Removal(true, ended);
     }
 
     private long deleteInBatches(String delete, UUID revision) {

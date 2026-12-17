@@ -5,16 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.2.0] - 2026-12-16
 
-- Rename the product, modules, role resources and configuration prefix to Context Service.
-- Share indexing jobs, scheduled ticks and recoverable leases across replicas through PostgreSQL.
-- Add corpora to repository discovery, search, statistics and indexing metrics.
-- Use a released model artifact and fingerprint its model and tokenizer bytes for incremental indexing.
-- Allow anonymous MCP on public instances and retain OAuth for all administration.
-- Reconcile removed repositories on startup and read a consistent revision throughout each MCP tool call.
+### Changed
 
-## [0.1.0] - 2026-11-03
+- `jeap.context.indexing.removal-grace` defaults to `15m` instead of `0s`: during a rolling deployment, a replica with
+  an older configuration no longer deletes the repositories a newer one has just added, and the reverse. The discovery
+  at startup marks the missing repositories, and a discovery scheduled for the end of the grace period removes them.
+  `0s` still removes at once, for instances whose replicas always share their configuration. If a source cannot be
+  listed at startup or while a removal is due, the discovery is retried after one minute, doubling the delay after
+  each failure up to one hour, also with scheduled indexing disabled; a removal waiting for a running job is retried
+  every minute.
+- The grace period for a source starts when discovery first finds it absent from the configuration. Follow-up
+  discoveries handle staggered removal deadlines.
+- Scheduled ticks survive a worker restart. Workers claim them before discovery and acknowledge them atomically with
+  the queued jobs. A worker whose acknowledgement fails, and a shutdown while the discovery of a tick is still going,
+  release the claim, so that another replica takes the tick over at once instead of after `lease-timeout`. All
+  replicas periodically refresh their catalogs from the stored listings.
+- A shutdown releases the leases of runs that have not stopped after 20 seconds, so that another replica takes their
+  repositories over at once instead of after `lease-timeout`. Before, the queued runs were claimed under an owner the
+  shutdown did not know, and their repositories stayed locked.
+- The source reports (repositories skipped by a source) and the gauge `jeap.context.discovery.repositories` come from
+  the listings stored in PostgreSQL and are refreshed on every replica, not only on the one that listed the source. A
+  name listed on overlapping pages counts once. When the pages disagree on availability, the cloneable entry wins.
+- Each replica claims jobs for repositories in its local catalog. Other jobs stay queued for a replica that knows
+  them. Removing a repository also completes a batch whose last job belonged to that repository.
+- Workers continue processing accepted repository jobs if a scheduled tick fails.
+
+### Added
+
+- MCP error `CORPUS_NOT_FOUND` for a corpus no known repository is in (`query_codebase`, `search_documentation`,
+  `get_statistics`), instead of an empty result. An empty `corpus` parameter is no restriction, like an empty
+  `repository`.
+
+## [0.1.0] - 2026-12-14
 
 ### Added
 - Initial project structure: `jeap-context-web` and the POM-only `jeap-context-service-instance`.
@@ -56,8 +80,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   instead of ONNX Runtime's one per physical core, which used only half of the vCPUs of an ECS task.
 - Reads are repeated once when the AWS JDBC wrapper replaced their connection (`@RetryOnDatabaseFailover` of
   `jeap-spring-boot-tx`, SQLState `08S02`): the first search on a connection that went stale no longer fails.
-- A shutdown no longer leaves repositories locked until `lease-timeout`: running runs stop at their next file or
-  embedding batch and end as failed, and leases still held after 20 seconds are released.
+- A shutdown stops running runs at their next file or embedding batch; they end as failed.
 - Code navigation: MCP tools `find_definition`, `find_references` and `get_call_graph` for Java, JavaScript, TypeScript
   and TSX, by position or by name. Definitions and references are extracted with Tree-sitter while indexing, stored per
   revision, reused with unchanged files, and resolved by name within the repository (precision `heuristic`).
@@ -134,7 +157,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `get_statistics` show the `source` of each repository: `configured` or `github:<organisation>`.
 - **Repositories that are no longer known are removed from the index**: a repository neither configured nor
   discovered any more - deleted, archived, renamed, excluded, its source or its entry removed - is removed once it has
-  been missing for `jeap.context.indexing.removal-grace` (default `24h`), counted from the first discovery that
+  been missing for `jeap.context.indexing.removal-grace` (default `0s`; `15m` since 0.2.0), counted from the first discovery that
   missed it; one that comes back within the grace period keeps its index. Nothing is removed after a discovery in
   which a source failed. The removal unpublishes the repository at once and deletes its rows in batches, each in a
   transaction of its own, under the repository's lease.
@@ -159,9 +182,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   failed runs. How indexing works moved to `docs/architecture.md`, the build and IDE notes to `AGENTS.md`.
 
 ### Changed
+
+- Rename the product, modules, role resources and configuration prefix to Context Service.
+- Share indexing jobs, scheduled ticks and recoverable leases across replicas through PostgreSQL.
+- Add corpora to repository discovery, search, statistics and indexing metrics.
+- Use a released model artifact and fingerprint its model and tokenizer bytes for incremental indexing.
+- Allow anonymous MCP on public instances and retain OAuth for all administration.
+- Reconcile removed repositories on startup and read a consistent revision throughout each MCP tool call.
 - **The id of a discovered repository carries its source**: the source's name or its `id-prefix`, a `-`, and the
   repository's name, as lower-case slugs - `example-org-orders` for `orders` of the organisation `Example-Org`,
-  `jeap-jeap-messaging` for `jeap-messaging` of the Bitbucket project `JEAP`, `wvs-orders` with `id-prefix: wvs`.
+  `jeap-jeap-messaging` for `jeap-messaging` of the Bitbucket project `JEAP`, `shop-orders` with `id-prefix: shop`.
   Before, the id was the repository's name alone, so organisations and projects that share repository names collided.
   An explicit `id-prefix` must be a non-empty slug. **Repositories discovered before get new ids**: they are indexed
   again under the new ids by the next run over all repositories, and their old ids are removed after the grace period.

@@ -1,9 +1,12 @@
 package ch.admin.bit.jeap.context.domain.port;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * What the repository catalog keeps in the database: the last successful listing of every source - so that a restart
@@ -12,8 +15,12 @@ import java.util.Map;
  */
 public interface CatalogStore {
 
-    /** Forget the persisted listings of sources removed from the configuration. */
-    void removeUnconfiguredSources(Collection<String> configured);
+    /**
+     * Forget the persisted listings of sources removed from the configuration, once they have been absent for the grace period.
+     * A partial discovery only clears absence marks for configured sources.
+     * Returns the next outstanding removal deadline on the database clock.
+     */
+    Optional<Instant> reconcileSources(Collection<String> configured, Duration grace, boolean discoveryComplete);
 
     /** The last successful listing of each of the given sources, by source; a source never listed is absent. */
     Map<String, Listing> listings(Collection<String> sources);
@@ -21,9 +28,9 @@ public interface CatalogStore {
     /**
      * Replaces the listing of a source, in one transaction.
      *
-     * @return when it was listed, by the clock of the database
+     * @return the stored listing with the timestamp assigned by the database
      */
-    Instant saveListing(String source, List<RepositoryDiscovery.DiscoveredRepository> repositories);
+    Listing saveListing(String source, RepositoryDiscovery.Found found);
 
     /**
      * Records the repositories that are missing now: those not recorded yet are missing from now on, those recorded
@@ -36,12 +43,20 @@ public interface CatalogStore {
 
     /**
      * @param listedAt     when the source was listed
-     * @param repositories what the listing found, unfiltered
+     * @param repositories what the listing found, unfiltered and ordered by name
+     * @param unavailable repositories that could not be cloned, with the reason
      */
-    record Listing(Instant listedAt, List<RepositoryDiscovery.DiscoveredRepository> repositories) {
+    record Listing(Instant listedAt, List<RepositoryDiscovery.DiscoveredRepository> repositories,
+                   List<RepositoryDiscovery.Unavailable> unavailable) {
+
+        public Listing(Instant listedAt, List<RepositoryDiscovery.DiscoveredRepository> repositories) {
+            this(listedAt, repositories, List.of());
+        }
 
         public Listing {
-            repositories = List.copyOf(repositories);
+            repositories = repositories.stream()
+                    .sorted(Comparator.comparing(RepositoryDiscovery.DiscoveredRepository::name)).toList();
+            unavailable = unavailable.stream().sorted(Comparator.comparing(RepositoryDiscovery.Unavailable::name)).toList();
         }
     }
 

@@ -118,8 +118,8 @@ an interface leads to the interface, and a renamed import is not followed. Refer
 ## Errors
 
 Besides the starter's codes (`FORBIDDEN`, `TIMEOUT`, `RESULT_TOO_LARGE`, ...): `REPOSITORY_NOT_FOUND`,
-`FILE_NOT_FOUND`, `INVALID_QUERY`, `INVALID_CONTENT_KIND`, `INVALID_POSITION`, `SYMBOL_NOT_FOUND`,
-`REPOSITORY_NOT_INDEXED`.
+`CORPUS_NOT_FOUND` (a corpus no known repository is in; the message lists the known ones; an empty `corpus` is no restriction), `FILE_NOT_FOUND`,
+`INVALID_QUERY`, `INVALID_CONTENT_KIND`, `INVALID_POSITION`, `SYMBOL_NOT_FOUND`, `REPOSITORY_NOT_INDEXED`.
 
 ## Example
 

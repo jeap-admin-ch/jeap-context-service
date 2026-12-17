@@ -64,7 +64,7 @@ class GitHubListingTest {
             record(exchange);
             respond(exchange, 200, "{\"id\": 4711}", Map.of());
         });
-        server.createContext("/repos/Example-Services/wvs-portal/installation", exchange -> {
+        server.createContext("/repos/Example-Services/shop-portal/installation", exchange -> {
             record(exchange);
             respond(exchange, 200, "{\"id\": 4711}", Map.of());
         });
@@ -93,9 +93,9 @@ class GitHubListingTest {
         List<DiscoveredRepository> found = discovery(appCredentials()).list(source("app", null));
 
         assertThat(found).extracting(DiscoveredRepository::name)
-                .containsExactly("wvs-0", "wvs-1", "wvs-2", "wvs-3", "wvs-4");
-        assertThat(found.getFirst()).isEqualTo(new DiscoveredRepository("wvs-0",
-                "https://github.com/Example-Services/wvs-0.git", "main", false, false));
+                .containsExactly("shop-0", "shop-1", "shop-2", "shop-3", "shop-4");
+        assertThat(found.getFirst()).isEqualTo(new DiscoveredRepository("shop-0",
+                "https://github.com/Example-Services/shop-0.git", "main", false, false));
         assertThat(found.get(1).archived()).isTrue();
         assertThat(found.get(2).fork()).isTrue();
         assertThat(requests).extracting(Request::pathAndQuery).containsExactly(
@@ -126,8 +126,8 @@ class GitHubListingTest {
 
         discovery(credentials).list(source("app", null));
         CredentialItem.Password password = new CredentialItem.Password();
-        assertThat(credentials.provider("app", base + "/Example-Services/wvs-portal.git").get(
-                new URIish(base + "/Example-Services/wvs-portal.git"),
+        assertThat(credentials.provider("app", base + "/Example-Services/shop-portal.git").get(
+                new URIish(base + "/Example-Services/shop-portal.git"),
                 password)).isTrue();
 
         assertThat(new String(password.getValue())).isEqualTo(INSTALLATION_TOKEN);
@@ -137,11 +137,11 @@ class GitHubListingTest {
     @Test
     void asGitHubApp_keepsOnlyTheRepositoriesOfTheOrganisation() {
         pages.put(1, new Page(200, """
-                {"total_count": 2, "repositories": [%s, %s]}""".formatted(repository("wvs-portal", "Example-Services", 0),
+                {"total_count": 2, "repositories": [%s, %s]}""".formatted(repository("shop-portal", "Example-Services", 0),
                 repository("elsewhere", "Example-Other", 0)), Map.of()));
 
         assertThat(discovery(appCredentials()).list(source("app", null))).extracting(DiscoveredRepository::name)
-                .containsExactly("wvs-portal");
+                .containsExactly("shop-portal");
     }
 
     @Test
@@ -167,7 +167,7 @@ class GitHubListingTest {
 
     @Test
     void aNextPageOnAnotherHost_isNotFollowed() {
-        pages.put(1, new Page(200, "[%s]".formatted(repository("wvs-0", "Example-Services", 0)),
+        pages.put(1, new Page(200, "[%s]".formatted(repository("shop-0", "Example-Services", 0)),
                 Map.of("Link", "<https://evil.example.org/orgs/Example-Services/repos?page=2>; rel=\"next\"")));
 
         assertThatExceptionOfType(DiscoveryException.class)
@@ -195,7 +195,7 @@ class GitHubListingTest {
 
         List<DiscoveredRepository> found = discovery(noCredentials()).list(source(null, base));
 
-        assertThat(found).extracting(DiscoveredRepository::name).containsExactly("wvs-0", "wvs-1");
+        assertThat(found).extracting(DiscoveredRepository::name).containsExactly("shop-0", "shop-1");
         assertThat(requests).extracting(Request::pathAndQuery).containsExactly(
                 "/orgs/Example-Services/repos?per_page=100&type=public",
                 "/orgs/Example-Services/repos?per_page=100&type=public&page=2");
@@ -254,7 +254,7 @@ class GitHubListingTest {
         int count = (repositories + perPage - 1) / perPage;
         for (int page = 1; page <= count; page++) {
             String list = IntStream.range((page - 1) * perPage, Math.min(page * perPage, repositories))
-                    .mapToObj(i -> repository("wvs-" + i, "Example-Services", i)).collect(Collectors.joining(","));
+                    .mapToObj(i -> repository("shop-" + i, "Example-Services", i)).collect(Collectors.joining(","));
             pages.put(page, new Page(200, "{\"total_count\": %d, \"repositories\": [%s]}".formatted(repositories,
                     list), links("/installation/repositories?per_page=100", page, count)));
         }
@@ -265,7 +265,7 @@ class GitHubListingTest {
         int count = (repositories + perPage - 1) / perPage;
         for (int page = 1; page <= count; page++) {
             String list = IntStream.range((page - 1) * perPage, Math.min(page * perPage, repositories))
-                    .mapToObj(i -> repository("wvs-" + i, "Example-Services", 0)).collect(Collectors.joining(","));
+                    .mapToObj(i -> repository("shop-" + i, "Example-Services", 0)).collect(Collectors.joining(","));
             pages.put(page, new Page(200, "[" + list + "]", Map.of()));
         }
         // the stand-in links to the next page of the query that was asked, whatever its type

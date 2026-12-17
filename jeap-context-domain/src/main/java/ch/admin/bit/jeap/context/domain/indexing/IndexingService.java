@@ -98,7 +98,7 @@ public class IndexingService {
     }
 
     public Outcome index(IndexingProperties.Repository repository, boolean force) {
-        String owner = instanceId + "/" + UUID.randomUUID();
+        String owner = newRunOwner();
         if (!index.tryAcquire(repository.id(), owner, properties.indexing().leaseTimeout())) {
             log.info("Repository {} is being indexed by another run", repository.id());
             return Outcome.ALREADY_RUNNING;
@@ -108,6 +108,11 @@ public class IndexingService {
         } finally {
             index.release(repository.id(), owner);
         }
+    }
+
+    /** A new lease owner of this instance: {@link #releaseLeases()} releases the leases held under it. */
+    public String newRunOwner() {
+        return instanceId + "/" + UUID.randomUUID();
     }
 
     Outcome indexClaimed(IndexingProperties.Repository repository, boolean force, String owner, boolean refreshTerms) {

@@ -131,7 +131,7 @@ public record IndexingProperties(List<@Valid Repository> repositories,
      * @param includeArchived     whether archived repositories are indexed
      * @param includeForks        whether forks are indexed
      * @param idPrefix            what the id of every repository of the source starts with, ending with {@code -}: as
-     *                            configured (a lower-case slug, {@code wvs} or {@code wvs-}), or the source's name as a
+     *                            configured (a lower-case slug, {@code shop} or {@code shop-}), or the source's name as a
      *                            slug ({@code example-services-} for the organisation {@code Example-Services}) if none is configured
      * @param includePatterns     glob patterns of paths to index in the repositories of the source, in addition to
      *                            {@code jeap.context.indexing.include-patterns}
@@ -210,7 +210,7 @@ public record IndexingProperties(List<@Valid Repository> repositories,
                 }
             } else if (!ID_PREFIX.matcher(idPrefix).matches()) {
                 throw new IllegalArgumentException(("%s.id-prefix '%s' must be a non-empty lower-case slug, optionally "
-                        + "ending with '-' (e.g. 'wvs-'); leave it out for the name of the source")
+                        + "ending with '-' (e.g. 'shop-'); leave it out for the name of the source")
                         .formatted(property, idPrefix));
             }
             idPrefix = idPrefix.endsWith("-") ? idPrefix : idPrefix + "-";
@@ -285,7 +285,7 @@ public record IndexingProperties(List<@Valid Repository> repositories,
         public static final String DEFAULT_SCHEDULE_ZONE = "Europe/Zurich";
         /** The value of {@code schedule} that switches the schedule off, as for Spring's {@code @Scheduled}. */
         public static final String NO_SCHEDULE = "-";
-        public static final String DEFAULT_REMOVAL_GRACE = "0s";
+        public static final String DEFAULT_REMOVAL_GRACE = "15m";
 
         public Indexing {
             positive("jeap.context.indexing.max-file-size", maxFileSize);
@@ -347,7 +347,7 @@ public record IndexingProperties(List<@Valid Repository> repositories,
     /**
      * The limits of one repository. A run that exceeds one stops with the outcome {@code LIMIT_EXCEEDED} and
      * publishes nothing: an index that silently lacks part of a repository would answer wrongly without saying so.
-     * The defaults are about ten times the largest repositories measured on Nivel.
+     * The defaults are about ten times the largest repositories we have measured.
      *
      * @param maxCloneSize   the fetched commit on disk (Git objects, compressed)
      * @param maxFiles       files indexed

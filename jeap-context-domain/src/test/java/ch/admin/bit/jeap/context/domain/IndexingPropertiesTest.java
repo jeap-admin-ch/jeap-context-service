@@ -200,7 +200,7 @@ class IndexingPropertiesTest {
                         "jeap.context.sources[0].github-organisation=Example-Services",
                         "jeap.context.sources[0].credentials=sample-app",
                         "jeap.context.sources[0].exclude-repositories[0]=*infra*",
-                        "jeap.context.sources[0].id-prefix=wvs-",
+                        "jeap.context.sources[0].id-prefix=shop-",
                         "jeap.context.sources[0].include-patterns[0]=**/*.xsd",
                         "jeap.context.sources[1].github-organisation=jeap-admin-ch",
                         "jeap.context.sources[1].include-archived=true")
@@ -208,14 +208,14 @@ class IndexingPropertiesTest {
                     List<IndexingProperties.Source> sources = context.getBean(IndexingProperties.class).sources();
                     assertThat(sources).containsExactly(
                             new IndexingProperties.Source("Example-Services", null, "sample-app", null, List.of(),
-                                    List.of("*infra*"), false, false, "wvs-", List.of("**/*.xsd"), List.of(), "default"),
+                                    List.of("*infra*"), false, false, "shop-", List.of("**/*.xsd"), List.of(), "default"),
                             new IndexingProperties.Source("jeap-admin-ch", null, null, null, List.of(), List.of(),
                                     true, false, "jeap-admin-ch-", List.of(), List.of(), "default"));
                     assertThat(sources.getFirst().key()).isEqualTo("github:Example-Services");
                     assertThat(sources.getFirst().kind()).isEqualTo(IndexingProperties.Source.Kind.GITHUB);
                     assertThat(sources.getFirst().name()).isEqualTo("Example-Services");
                     assertThat(context.getBean(IndexingProperties.class).indexing().removalGrace())
-                            .isEqualTo(Duration.ZERO);
+                            .isEqualTo(Duration.ofMinutes(15));
                 });
     }
 
@@ -254,7 +254,7 @@ class IndexingPropertiesTest {
         contextRunner
                 .withPropertyValues(
                         "jeap.context.sources[0].github-organisation=Example-Services",
-                        "jeap.context.sources[0].bitbucket-project=WVS")
+                        "jeap.context.sources[0].bitbucket-project=SHOP")
                 .run(context -> assertThat(context).getFailure()
                         .rootCause().hasMessageContaining("must name only one of them"));
     }
@@ -315,9 +315,9 @@ class IndexingPropertiesTest {
         contextRunner
                 .withPropertyValues(
                         "jeap.context.sources[0].github-organisation=Example-Services",
-                        "jeap.context.sources[0].id-prefix=WVS_")
+                        "jeap.context.sources[0].id-prefix=SHOP_")
                 .run(context -> assertThat(context).getFailure()
-                        .rootCause().hasMessageContaining("id-prefix 'WVS_' must be a non-empty lower-case slug"));
+                        .rootCause().hasMessageContaining("id-prefix 'SHOP_' must be a non-empty lower-case slug"));
         contextRunner
                 .withPropertyValues(
                         "jeap.context.sources[0].github-organisation=Example-Services",
@@ -332,12 +332,12 @@ class IndexingPropertiesTest {
                 .withPropertyValues(
                         "jeap.context.sources[0].github-organisation=Example-Services",
                         "jeap.context.sources[1].github-organisation=Example-Frontend",
-                        "jeap.context.sources[1].id-prefix=wvsfe",
+                        "jeap.context.sources[1].id-prefix=shopfe",
                         "jeap.context.sources[2].github-organisation=Example-Orders",
-                        "jeap.context.sources[2].id-prefix=chartera-")
+                        "jeap.context.sources[2].id-prefix=billing-")
                 .run(context -> assertThat(context.getBean(IndexingProperties.class).sources())
                         .extracting(IndexingProperties.Source::idPrefix)
-                        .containsExactly("example-services-", "wvsfe-", "chartera-"));
+                        .containsExactly("example-services-", "shopfe-", "billing-"));
     }
 
     @Test

@@ -11,7 +11,7 @@ class RepositoryIdsTest {
 
     @ParameterizedTest
     @CsvSource({
-            "wvs-communication-scs, wvs-communication-scs",
+            "shop-orders-scs, shop-orders-scs",
             "Foo_Bar.js, foo-bar-js",
             "jEAP--Messaging, jeap-messaging",
             "_leading.and.trailing_, leading-and-trailing",
@@ -23,7 +23,7 @@ class RepositoryIdsTest {
 
     @Test
     void thePrefix_goesInFront() {
-        assertThat(RepositoryIds.of("wvs-", "Portal")).contains("wvs-portal");
+        assertThat(RepositoryIds.of("shop-", "Portal")).contains("shop-portal");
         assertThat(RepositoryIds.of(null, "Portal")).contains("portal");
     }
 
@@ -36,24 +36,24 @@ class RepositoryIdsTest {
 
     @Test
     void aNameWithoutLetterOrDigit_givesNoId() {
-        assertThat(RepositoryIds.of("wvs-", "_.-")).isEmpty();
+        assertThat(RepositoryIds.of("shop-", "_.-")).isEmpty();
     }
 
     @Test
     void namePatterns_matchTheWholeName_ignoringCase() {
-        assertThat(RepositoryIds.namePattern("*infra*").matcher("wvs-Infra-config").matches()).isTrue();
-        assertThat(RepositoryIds.namePattern("*infra*").matcher("wvs-portal").matches()).isFalse();
-        assertThat(RepositoryIds.namePattern("infra").matcher("wvs-infra").matches()).isFalse();
-        assertThat(RepositoryIds.namePattern("wvs-?").matcher("WVS-a").matches()).isTrue();
-        assertThat(RepositoryIds.namePattern("{wvs,wvsfe}-*").matcher("wvsfe-ui").matches()).isTrue();
-        assertThat(RepositoryIds.namePattern("{wvs,wvsfe}-*").matcher("chartera-ui").matches()).isFalse();
+        assertThat(RepositoryIds.namePattern("*infra*").matcher("shop-Infra-config").matches()).isTrue();
+        assertThat(RepositoryIds.namePattern("*infra*").matcher("shop-portal").matches()).isFalse();
+        assertThat(RepositoryIds.namePattern("infra").matcher("shop-infra").matches()).isFalse();
+        assertThat(RepositoryIds.namePattern("shop-?").matcher("SHOP-a").matches()).isTrue();
+        assertThat(RepositoryIds.namePattern("{shop,shopfe}-*").matcher("shopfe-ui").matches()).isTrue();
+        assertThat(RepositoryIds.namePattern("{shop,shopfe}-*").matcher("billing-ui").matches()).isFalse();
         // a dot is a dot, not a regular expression
         assertThat(RepositoryIds.namePattern("a.b").matcher("axb").matches()).isFalse();
     }
 
     @Test
     void anUnbalancedPattern_isRejected() {
-        assertThatIllegalArgumentException().isThrownBy(() -> RepositoryIds.namePattern("{wvs,wvsfe-*"))
+        assertThatIllegalArgumentException().isThrownBy(() -> RepositoryIds.namePattern("{shop,shopfe-*"))
                 .withMessageContaining("does not close its braces");
     }
 }

@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationListener;
 
@@ -23,8 +24,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * The repositories the service knows: those configured one by one ({@code jeap.context.repositories}) and those
@@ -46,7 +50,11 @@ import java.util.concurrent.Executors;
  * catalog no longer knows - deleted, archived, renamed, excluded, its source or its configuration removed - is
  * recorded as missing, and removed from the index once it has been missing for
  * {@code jeap.context.indexing.removal-grace}. After a discovery in which a source failed, nothing is recorded or
- * removed: the catalog may lack repositories of that source.
+ * removed: the catalog may lack repositories of that source. While a repository waits for the end of its grace period,
+ * a discovery is scheduled for then, so that it is removed without waiting for the next run over all repositories.
+ * The grace period also covers replicas with different configurations, as during a rolling deployment: a replica that
+ * does not know a repository yet marks it as missing, and the next discovery of a replica that knows it forgets the
+ * mark again. The stored listing of a source that is no longer configured is deleted after the grace period too.
  */
 public class RepositoryCatalog implements SmartInitializingSingleton, ApplicationListener<ApplicationReadyEvent>,
         DisposableBean {
@@ -58,6 +66,9 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
 
     private static final Logger log = LoggerFactory.getLogger(RepositoryCatalog.class);
 
+    private static final Duration REMOVAL_RETRY_DELAY = Duration.ofMinutes(1);
+    private static final Duration MAX_REMOVAL_RETRY_DELAY = Duration.ofHours(1);
+
     private final IndexingProperties properties;
     private final RepositoryDiscovery discovery;
     private final CatalogStore store;
@@ -65,14 +76,23 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
     private final IndexingMetrics metrics;
     private final Map<String, CatalogStore.Listing> listings = new ConcurrentHashMap<>();
     private final Map<String, Attempt> attempts = new ConcurrentHashMap<>();
-    /** The repositories of the last successful listing of this instance that cannot be cloned, by source. */
-    private final Map<String, List<RepositoryDiscovery.Unavailable>> unavailable = new ConcurrentHashMap<>();
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(
-            Thread.ofPlatform().name("repository-discovery").daemon().factory());
+    private final ScheduledExecutorService executor;
     private volatile Snapshot snapshot;
+    private ScheduledFuture<?> pendingRemoval;
+    private int failedRemovalDiscoveries;
+    private volatile Consumer<IndexRepository.Removal> removalListener = removal -> {
+    };
 
+    @Autowired
     public RepositoryCatalog(IndexingProperties properties, RepositoryDiscovery discovery, CatalogStore store,
                              IndexRepository index, IndexingMetrics metrics) {
+        this(properties, discovery, store, index, metrics, Executors.newSingleThreadScheduledExecutor(
+                Thread.ofPlatform().name("repository-discovery").daemon().factory()));
+    }
+
+    RepositoryCatalog(IndexingProperties properties, RepositoryDiscovery discovery, CatalogStore store,
+                      IndexRepository index, IndexingMetrics metrics, ScheduledExecutorService executor) {
+        this.executor = executor;
         this.properties = properties;
         this.discovery = discovery;
         this.store = store;
@@ -81,13 +101,31 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
         this.snapshot = build();
     }
 
+    /** Called after a repository's index was removed, with the batches that ended with it. */
+    public void onRemoval(Consumer<IndexRepository.Removal> listener) {
+        this.removalListener = listener;
+    }
+
+    private boolean removed(String repositoryId, Instant missingSince) {
+        IndexRepository.Removal removal = index.remove(repositoryId, missingSince, properties.indexing().leaseTimeout());
+        if (removal.removed()) {
+            metrics.repositoryRemoved();
+            try {
+                removalListener.accept(removal);
+            } catch (RuntimeException e) {
+                log.warn("Could not complete the batches that ended with the removal of {}", repositoryId, e);
+            }
+        }
+        return removal.removed();
+    }
+
     /** The known repositories: the configured ones in their order, then those of each source by name. */
     public List<KnownRepository> repositories() {
         return snapshot.repositories();
     }
 
     public List<String> repositoryIds() {
-        return snapshot.repositories().stream().map(KnownRepository::id).toList();
+        return snapshot.repositoryIds();
     }
 
     public Optional<KnownRepository> repository(String id) {
@@ -103,11 +141,11 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
         Snapshot current = snapshot;
         List<SourceReport> reports = new ArrayList<>();
         for (IndexingProperties.Source source : properties.sources()) {
-            CatalogStore.Listing listing = listings.get(source.key());
+            CatalogStore.Listing listing = current.listings().get(source.key());
             CatalogBuilder.Counts counts = current.counts().get(source.key());
             Attempt attempt = attempts.get(source.key());
             List<SourceReport.Skipped> skipped = new ArrayList<>();
-            List<RepositoryDiscovery.Unavailable> notCloneable = unavailable.getOrDefault(source.key(), List.of());
+            List<RepositoryDiscovery.Unavailable> notCloneable = listing == null ? List.of() : listing.unavailable();
             notCloneable.forEach(repository -> skipped.add(new SourceReport.Skipped(repository.name(), null,
                     repository.reason())));
             if (counts != null) {
@@ -142,16 +180,23 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
         }
     }
 
-    /** Discovers in the background once the application has started: a source that cannot be reached delays nothing. */
+    /**
+     * Discovers in the background once the application has started: a source that cannot be reached delays nothing.
+     * If a source cannot be listed, the discovery is retried like one for a due removal, since the startup marks what
+     * the configuration no longer has.
+     */
     @Override
     public void onApplicationEvent(ApplicationReadyEvent event) {
-        executor.execute(() -> {
-            try {
-                discover();
-            } catch (RuntimeException e) {
-                log.warn("The discovery at startup failed", e);
-            }
-        });
+        executor.execute(this::discoverForRemoval);
+        if (!properties.sources().isEmpty()) {
+            executor.scheduleWithFixedDelay(() -> {
+                try {
+                    refreshStoredListings();
+                } catch (RuntimeException e) {
+                    log.warn("Could not refresh the stored source listings", e);
+                }
+            }, 1, 1, TimeUnit.MINUTES);
+        }
     }
 
     /**
@@ -161,6 +206,12 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
      * @return every source with what became of its listing
      */
     public synchronized List<SourceReport> discover() {
+        discoverAndRemoveMissing();
+        return sources();
+    }
+
+    /** Whether cleanup could check all sources and arrange any remaining removals. */
+    private boolean discoverAndRemoveMissing() {
         List<String> failed = new ArrayList<>();
         for (IndexingProperties.Source source : properties.sources()) {
             if (!discover(source)) {
@@ -170,15 +221,17 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
         rebuild();
         for (IndexingProperties.Source source : properties.sources()) {
             CatalogBuilder.Counts counts = snapshot.counts().get(source.key());
-            metrics.discoveredRepositories(source.key(), counts == null ? 0 : counts.included());
             if (counts != null) {
                 // an id collision is the operator's to resolve, with an id-prefix on one of the sources
                 counts.skipped().forEach(skipped -> log.warn("Repository {} of {} is left out: {} (id {})",
                         skipped.name(), source.key(), skipped.reason(), skipped.id()));
             }
         }
-        removeMissing(failed);
-        return sources();
+        boolean done = removeMissing(failed);
+        if (done) {
+            failedRemovalDiscoveries = 0;
+        }
+        return done;
     }
 
     /** @return whether the source was listed */
@@ -197,9 +250,7 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
                             "The listing is empty, while the last one had %d repositories".formatted(last));
                 }
             }
-            Instant listedAt = store.saveListing(key, found);
-            listings.put(key, new CatalogStore.Listing(listedAt, found));
-            unavailable.put(key, listed.unavailable());
+            listings.put(key, store.saveListing(key, listed));
             attempts.put(key, new Attempt(Instant.now(), SUCCEEDED, null));
             log.info("Discovered {} repositories of {}", found.size(), key);
             listed.unavailable().forEach(repository -> log.info("Repository {} of {} is left out: {}",
@@ -246,58 +297,104 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
      * a source failed, and while a source has never been listed: a repository must never be taken for gone because
      * its source could not be listed.
      */
-    private void removeMissing(List<String> failed) {
+    private boolean removeMissing(List<String> failed) {
         Snapshot current = snapshot;
-        if (!failed.isEmpty()) {
-            log.info("Repositories that are no longer known are not looked for: the discovery of {} failed", failed);
-            return;
-        }
-        List<String> unlisted = properties.sources().stream().map(IndexingProperties.Source::key)
-                .filter(key -> !listings.containsKey(key)).toList();
-        if (!unlisted.isEmpty()) {
-            log.info("Repositories that are no longer known are not looked for: {} never listed successfully",
-                    unlisted);
-            return;
-        }
         try {
-            store.removeUnconfiguredSources(sourceKeys());
+            Duration grace = properties.indexing().removalGrace();
+            Instant nextRemoval = store.reconcileSources(sourceKeys(), grace, failed.isEmpty()).orElse(null);
+            if (!failed.isEmpty()) {
+                log.info("Repositories that are no longer known are not looked for: the discovery of {} failed", failed);
+                return false;
+            }
             Set<String> missing = new TreeSet<>(index.indexedRepositoryIds());
             missing.removeAll(current.byId().keySet());
             CatalogStore.Missing marks = store.markMissing(missing);
-            Duration grace = properties.indexing().removalGrace();
             for (String repositoryId : missing) {
                 Instant since = marks.since().get(repositoryId);
+                Instant due;
                 if (since == null || since.plus(grace).isAfter(marks.now())) {
                     log.info("Repository {} is neither configured nor discovered since {}; its index is removed once "
                             + "it has been missing for {}", repositoryId, since, grace);
-                } else if (index.remove(repositoryId, properties.indexing().leaseTimeout())) {
-                    metrics.repositoryRemoved();
+                    due = since == null ? marks.now().plus(grace) : since.plus(grace);
+                } else if (removed(repositoryId, since)) {
                     log.info("Removed repository {} from the index: neither configured nor discovered since {}",
                             repositoryId, since);
+                    continue;
                 } else {
-                    log.info("Repository {} is being indexed; it is removed after the run", repositoryId);
+                    log.info("Repository {} could not be removed; discovery will be retried", repositoryId);
+                    due = marks.now().plus(REMOVAL_RETRY_DELAY);
                 }
+                nextRemoval = nextRemoval == null || due.isBefore(nextRemoval) ? due : nextRemoval;
             }
+            if (nextRemoval != null) {
+                scheduleDiscovery(Duration.between(marks.now(), nextRemoval));
+            }
+            return true;
         } catch (RuntimeException e) {
             log.warn("Removing repositories that are no longer known failed", e);
+            return false;
         }
+    }
+
+    /** At most one pending discovery; the clocks of the database and of the instance may differ by a little. */
+    private void scheduleDiscovery(Duration delay) {
+        long millis = Math.max(0, delay.toMillis()) + TimeUnit.SECONDS.toMillis(5);
+        if (pendingRemoval != null && !pendingRemoval.isDone()) {
+            if (pendingRemoval.getDelay(TimeUnit.MILLISECONDS) <= millis) {
+                return;
+            }
+            pendingRemoval.cancel(false);
+        }
+        try {
+            pendingRemoval = executor.schedule(
+                    this::discoverForRemoval,
+                    millis, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            log.debug("The instance is shutting down; the removal is left to the next discovery", e);
+        }
+    }
+
+    private synchronized void discoverForRemoval() {
+        pendingRemoval = null;
+        try {
+            if (discoverAndRemoveMissing()) {
+                return;
+            }
+        } catch (RuntimeException e) {
+            log.warn("The discovery for the removal of missing repositories failed", e);
+        }
+        scheduleDiscovery(removalRetryDelay(failedRemovalDiscoveries++));
+    }
+
+    /** Doubles with each failed attempt: a source that stays unavailable is not listed every minute. */
+    static Duration removalRetryDelay(int failedAttempts) {
+        Duration delay = REMOVAL_RETRY_DELAY.multipliedBy(1L << Math.min(failedAttempts, 6));
+        return delay.compareTo(MAX_REMOVAL_RETRY_DELAY) > 0 ? MAX_REMOVAL_RETRY_DELAY : delay;
     }
 
     /** Refresh a replica from a discovery persisted by another worker. */
     public synchronized void refreshStoredListings() {
-        listings.putAll(store.listings(sourceKeys()));
-        rebuild();
+        var stored = store.listings(sourceKeys());
+        if (!listings.equals(stored)) {
+            listings.clear();
+            listings.putAll(stored);
+            rebuild();
+        }
     }
 
     private void rebuild() {
         snapshot = build();
+        for (IndexingProperties.Source source : properties.sources()) {
+            CatalogBuilder.Counts counts = snapshot.counts().get(source.key());
+            metrics.discoveredRepositories(source.key(), counts == null ? 0 : counts.included());
+        }
     }
 
     private Snapshot build() {
         CatalogBuilder.Built built = CatalogBuilder.build(properties.repositories(), properties.sources(), listings);
         Map<String, KnownRepository> byId = new LinkedHashMap<>();
         built.repositories().forEach(repository -> byId.put(repository.id(), repository));
-        return new Snapshot(built.repositories(), Map.copyOf(byId), built.counts());
+        return new Snapshot(built.repositories(), List.copyOf(byId.keySet()), Map.copyOf(byId), built.counts(), Map.copyOf(listings));
     }
 
     private Collection<String> sourceKeys() {
@@ -309,8 +406,8 @@ public class RepositoryCatalog implements SmartInitializingSingleton, Applicatio
         executor.shutdownNow();
     }
 
-    private record Snapshot(List<KnownRepository> repositories, Map<String, KnownRepository> byId,
-                            Map<String, CatalogBuilder.Counts> counts) {
+    private record Snapshot(List<KnownRepository> repositories, List<String> repositoryIds, Map<String, KnownRepository> byId,
+                            Map<String, CatalogBuilder.Counts> counts, Map<String, CatalogStore.Listing> listings) {
     }
 
     private record Attempt(Instant at, String outcome, String error) {

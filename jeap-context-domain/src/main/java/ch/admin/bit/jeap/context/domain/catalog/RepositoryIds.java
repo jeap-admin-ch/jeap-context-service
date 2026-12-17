@@ -37,7 +37,7 @@ public final class RepositoryIds {
     /**
      * A glob pattern over a repository name, as the patterns of files are ({@link FilePolicy#glob}): {@code *} any
      * characters, {@code ?} one, {@code {a,b}} one of the alternatives - matched against the whole name, ignoring
-     * case ({@code *infra*} matches {@code wvs-Infra-config}).
+     * case ({@code *infra*} matches {@code shop-Infra-config}).
      */
     public static Pattern namePattern(String glob) {
         return Pattern.compile(FilePolicy.glob(glob).pattern(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);

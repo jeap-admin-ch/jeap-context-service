@@ -3,11 +3,15 @@ package ch.admin.bit.jeap.context.persistence;
 import ch.admin.bit.jeap.db.tx.RetryOnDatabaseFailover;
 import ch.admin.bit.jeap.context.domain.port.CatalogStore;
 import ch.admin.bit.jeap.context.domain.port.RepositoryDiscovery.DiscoveredRepository;
+import ch.admin.bit.jeap.context.domain.port.RepositoryDiscovery.Found;
+import ch.admin.bit.jeap.context.domain.port.RepositoryDiscovery.Unavailable;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -15,6 +19,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * The listings of the sources and the missing repositories, in the tables {@code discovery_source},
@@ -31,12 +37,32 @@ public class JdbcCatalogStore implements CatalogStore {
     }
 
     @Override
-    public void removeUnconfiguredSources(Collection<String> configured) {
-        jdbc.update("DELETE FROM discovery_source WHERE NOT (source = ANY (?))", (Object) configured.toArray(String[]::new));
+    @Transactional
+    public Optional<Instant> reconcileSources(Collection<String> configured, Duration grace, boolean discoveryComplete) {
+        Object keys = configured.toArray(String[]::new);
+        jdbc.update("""
+                UPDATE discovery_source SET missing_since = NULL
+                WHERE source = ANY (?) AND missing_since IS NOT NULL
+                """, keys);
+        if (!discoveryComplete) {
+            return Optional.empty();
+        }
+        jdbc.update("""
+                UPDATE discovery_source SET missing_since = now()
+                WHERE NOT (source = ANY (?)) AND missing_since IS NULL
+                """, keys);
+        jdbc.update("""
+                DELETE FROM discovery_source
+                WHERE NOT (source = ANY (?)) AND missing_since <= now() - (? * interval '1 millisecond')
+                """, keys, grace.toMillis());
+        Timestamp firstMissing = jdbc.queryForObject("""
+                SELECT min(missing_since) FROM discovery_source WHERE NOT (source = ANY (?))
+                """, Timestamp.class, keys);
+        return Optional.ofNullable(firstMissing).map(timestamp -> timestamp.toInstant().plus(grace));
     }
 
     @RetryOnDatabaseFailover
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @Override
     public Map<String, Listing> listings(Collection<String> sources) {
         Map<String, Instant> listedAt = new LinkedHashMap<>();
@@ -54,23 +80,37 @@ public class JdbcCatalogStore implements CatalogStore {
                 WHERE source = ANY (?) ORDER BY source, name
                 """, rs -> {
             List<DiscoveredRepository> ofSource = repositories.get(rs.getString(1));
-            // a listing replaced between the two reads: its rows belong to the next read
             if (ofSource != null) {
                 ofSource.add(new DiscoveredRepository(rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getBoolean(5), rs.getBoolean(6)));
             }
         }, keys);
+        Map<String, List<Unavailable>> unavailable = new HashMap<>();
+        jdbc.query("""
+                SELECT u.source, u.name, u.reason FROM unavailable_repository u
+                JOIN discovery_source s ON s.source = u.source AND s.listed_at = u.listed_at
+                WHERE u.source = ANY (?)
+                """, rs -> {
+            unavailable.computeIfAbsent(rs.getString(1), key -> new ArrayList<>())
+                    .add(new Unavailable(rs.getString(2), rs.getString(3)));
+        }, keys);
         Map<String, Listing> listings = new LinkedHashMap<>();
-        listedAt.forEach((source, at) -> listings.put(source, new Listing(at, repositories.get(source))));
+        listedAt.forEach((source, at) -> listings.put(source,
+                new Listing(at, repositories.get(source), unavailable.getOrDefault(source, List.of()))));
         return listings;
     }
 
     @Override
-    public Instant saveListing(String source, List<DiscoveredRepository> repositories) {
+    public Listing saveListing(String source, Found found) {
+        // a name listed twice, e.g. on two pages, is stored once; this replica must report what the others read
+        var repositories = firstByName(found.repositories(), DiscoveredRepository::name);
+        var unavailable = firstByName(found.unavailable(), Unavailable::name);
+        // Overlapping pages may show a status change. Keep the entry with usable clone metadata.
+        unavailable.keySet().removeAll(repositories.keySet());
         return transaction.execute(status -> {
             Timestamp listedAt = jdbc.queryForObject("""
                     INSERT INTO discovery_source (source, listed_at) VALUES (?, now())
-                    ON CONFLICT (source) DO UPDATE SET listed_at = excluded.listed_at
+                    ON CONFLICT (source) DO UPDATE SET listed_at = excluded.listed_at, missing_since = NULL
                     RETURNING listed_at
                     """, Timestamp.class, source);
             jdbc.update("DELETE FROM discovered_repository WHERE source = ?", source);
@@ -78,7 +118,7 @@ public class JdbcCatalogStore implements CatalogStore {
                     INSERT INTO discovered_repository (source, name, clone_uri, default_branch, archived, fork)
                     VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT (source, name) DO NOTHING
-                    """, repositories, 500, (ps, repository) -> {
+                    """, repositories.values(), 500, (ps, repository) -> {
                 ps.setString(1, source);
                 ps.setString(2, repository.name());
                 ps.setString(3, repository.cloneUri());
@@ -86,8 +126,24 @@ public class JdbcCatalogStore implements CatalogStore {
                 ps.setBoolean(5, repository.archived());
                 ps.setBoolean(6, repository.fork());
             });
-            return listedAt.toInstant();
+            jdbc.update("DELETE FROM unavailable_repository WHERE source = ?", source);
+            jdbc.batchUpdate("""
+                    INSERT INTO unavailable_repository (source, listed_at, name, reason) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (source, name) DO NOTHING
+                    """, unavailable.values(), 500, (ps, repository) -> {
+                ps.setString(1, source);
+                ps.setTimestamp(2, listedAt);
+                ps.setString(3, repository.name());
+                ps.setString(4, repository.reason());
+            });
+            return new Listing(listedAt.toInstant(), List.copyOf(repositories.values()), List.copyOf(unavailable.values()));
         });
+    }
+
+    private static <T> Map<String, T> firstByName(List<T> entries, Function<T, String> name) {
+        Map<String, T> byName = new LinkedHashMap<>();
+        entries.forEach(entry -> byName.putIfAbsent(name.apply(entry), entry));
+        return byName;
     }
 
     @Override

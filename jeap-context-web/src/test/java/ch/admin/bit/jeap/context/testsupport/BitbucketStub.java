@@ -50,6 +50,10 @@ public final class BitbucketStub {
         repositories.clear();
     }
 
+    public static void remove(String slug) {
+        repositories.removeIf(repository -> repository.slug().equals(slug));
+    }
+
     private static HttpServer start() {
         try {
             HttpServer started = HttpServer.create(new InetSocketAddress("localhost", 0), 0);

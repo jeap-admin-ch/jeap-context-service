@@ -4,7 +4,9 @@ import ch.admin.bit.jeap.context.domain.catalog.KnownRepository;
 import ch.admin.bit.jeap.context.domain.catalog.RepositoryCatalog;
 import ch.admin.bit.jeap.context.domain.catalog.SourceReport;
 import ch.admin.bit.jeap.context.domain.indexing.IndexingService;
+import ch.admin.bit.jeap.context.domain.port.CatalogStore;
 import ch.admin.bit.jeap.context.domain.port.IndexRepository;
+import ch.admin.bit.jeap.context.domain.port.RepositoryDiscovery;
 import ch.admin.bit.jeap.context.domain.port.RepositoryStatus;
 import ch.admin.bit.jeap.context.domain.port.SearchFilters;
 import ch.admin.bit.jeap.context.domain.search.HybridSearchService;
@@ -24,6 +26,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -54,6 +57,8 @@ class RepositoryDiscoveryIT extends IndexingIntegrationTestBase {
     @Autowired
     private HybridSearchService searchService;
     @Autowired
+    private CatalogStore catalogStore;
+    @Autowired
     private JdbcTemplate jdbc;
     @Autowired
     private MockMvc mockMvc;
@@ -72,6 +77,45 @@ class RepositoryDiscoveryIT extends IndexingIntegrationTestBase {
         GitHubStub.reset();
         BitbucketStub.reset();
         catalog.discover();
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void sourceRemovalGraceStartsWhenTheSourceIsFirstMissingAndResetsWhenConfiguredAgain() {
+        String source = "github:retired";
+        var configured = jdbc.queryForList("SELECT source FROM discovery_source", String.class);
+        var grace = Duration.ofMinutes(15);
+        jdbc.update("INSERT INTO discovery_source (source, listed_at) VALUES (?, now() - interval '1 day')", source);
+
+        assertThat(catalogStore.reconcileSources(configured, grace, true)).isPresent();
+        assertThat(jdbc.queryForObject("SELECT missing_since = now() FROM discovery_source WHERE source = ?",
+                Boolean.class, source)).isTrue();
+        jdbc.update("UPDATE discovery_source SET missing_since = now() - interval '1 hour' WHERE source = ?", source);
+        var restored = jdbc.queryForList("SELECT source FROM discovery_source", String.class);
+        assertThat(catalogStore.reconcileSources(restored, grace, false)).isEmpty();
+        assertThat(catalogStore.reconcileSources(configured, grace, true)).isPresent();
+
+        jdbc.update("UPDATE discovery_source SET missing_since = now() - interval '16 minutes' WHERE source = ?", source);
+        assertThat(catalogStore.reconcileSources(configured, grace, true)).isEmpty();
+        assertThat(jdbc.queryForList("SELECT source FROM discovery_source WHERE source = ?", String.class, source)).isEmpty();
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void aNameListedTwice_isSavedAndReportedOnce_asEveryReplicaReadsIt() {
+        String source = "github:paged";
+        var first = new RepositoryDiscovery.DiscoveredRepository("svc", "https://example.org/svc", "main", false, false);
+        var again = new RepositoryDiscovery.DiscoveredRepository("svc", "https://example.org/other", "dev", true, false);
+        var other = new RepositoryDiscovery.DiscoveredRepository("lib", "https://example.org/lib", "main", false, false);
+        var unavailable = new RepositoryDiscovery.Unavailable("big", "too large");
+
+        CatalogStore.Listing saved = catalogStore.saveListing(source, new RepositoryDiscovery.Found(
+                List.of(first, other, again), List.of(unavailable, new RepositoryDiscovery.Unavailable("big", "again"),
+                        new RepositoryDiscovery.Unavailable("svc", "offline on another page"))));
+
+        assertThat(saved.repositories()).containsExactly(other, first);
+        assertThat(saved.unavailable()).containsExactly(unavailable);
+        assertThat(catalogStore.listings(List.of(source))).containsEntry(source, saved);
     }
 
     @Test

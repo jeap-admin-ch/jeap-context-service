@@ -133,10 +133,12 @@ the same. Sorting by name makes the winner of a collision independent of the ord
 credentials and file patterns -, so the indexing run does not know where a repository came from.
 
 Discovery runs in the background at startup (`ApplicationReadyEvent`), before every run over all repositories, and on
-demand; one at a time. Each successful listing is stored - unfiltered, in `discovery_source` and
-`discovered_repository`, replaced in one transaction -, so a restart while a source cannot be reached does not forget
-its repositories, and a filter changed in the configuration applies at the next startup without a new listing.
-Until the first discovery of an instance, the catalog knows the configured repositories and the stored listings. A
+demand, one discovery at a time. Each successful discovery replaces the source listing in a single transaction.
+PostgreSQL stores the listing timestamp in `discovery_source`, the cloneable repositories in `discovered_repository`
+and the names and reasons for skipped clones in `unavailable_repository`. A restart can recover the listing while the
+source is unavailable and apply changed repository filters to the stored entries.
+Each replica loads the stored listings at startup and refreshes them from PostgreSQL every minute, including while
+its indexing workers are idle. A
 failed listing keeps the last one; if another instance has stored a newer one since, that one is taken over. A
 listing without any repository, of a source whose last listing - stored or held - had some, counts as failed: a
 revoked token or a removed installation answers with an empty list, not with an error, and must not empty the source.
@@ -144,8 +146,14 @@ revoked token or a removed installation answers with an empty list, not with an 
 **Removal.** After a discovery in which every source was listed, the indexed repositories the catalog does not know
 (`IndexRepository.indexedRepositoryIds` minus the catalog) are recorded in `missing_repository` with the time they
 were first missed (`CatalogStore.markMissing`, by the clock of the database), and those missing for longer than
-`jeap.context.indexing.removal-grace` are removed; a repository known again is forgotten there. After a discovery in
-which a source failed, nothing is recorded or removed. `IndexRepository.remove` takes the repository's lease - a
+`jeap.context.indexing.removal-grace` are removed; a repository known again is forgotten there. While a repository
+waits for the end of its grace period, the catalog schedules a discovery for then. The grace period also covers
+replicas with different configurations during a rolling deployment. Each worker restricts its PostgreSQL claim to
+repository IDs in its local catalog. If the catalog changes between claiming and reading the configuration, the worker
+returns the job to the queue. A repository's removal deletes its queue entry and ends the batch it was the last of (`IndexRepository.Removal`), and `IndexingJobs`
+records the batch's metrics and counts the term frequencies again. After a discovery in
+which a source failed, nothing is recorded or removed; after a failed discovery at startup or while a removal is due,
+the catalog tries again after one minute, doubling the wait after each failed discovery up to one hour. `IndexRepository.remove` takes the repository's lease - a
 repository being indexed is removed after its run -, unpublishes its active revision in one statement, so queries no
 longer see it, then deletes its chunks, references, symbols and files revision by revision in batches of 5000 rows,
 each batch committed on its own, and its revisions and status last. No long transaction, no table lock, nothing in a

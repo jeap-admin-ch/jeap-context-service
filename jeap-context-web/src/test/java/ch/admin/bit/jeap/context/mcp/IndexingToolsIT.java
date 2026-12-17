@@ -149,6 +149,30 @@ class IndexingToolsIT extends IndexingIntegrationTestBase {
     }
 
     @Test
+    void anUnknownCorpus_isAnError() {
+        try (McpTestClient client = client(CONTENT_READ)) {
+            assertThat(client.call("get_statistics", Map.of("corpus", "handbook")).errorCode())
+                    .isEqualTo("CORPUS_NOT_FOUND");
+            for (String tool : List.of("query_codebase", "search_documentation")) {
+                assertThat(client.call(tool, Map.of("query", "order", "corpus", "handbook")).errorCode())
+                        .isEqualTo("CORPUS_NOT_FOUND");
+            }
+        }
+    }
+
+    @Test
+    void aBlankCorpus_isNoRestriction() {
+        try (McpTestClient client = client(CONTENT_READ)) {
+            assertThat(client.call("get_statistics", Map.of("corpus", " ")).text())
+                    .isEqualTo(client.call("get_statistics").text());
+            for (String tool : List.of("query_codebase", "search_documentation")) {
+                assertThat(client.call(tool, Map.of("query", "order", "corpus", "")).text())
+                        .isEqualTo(client.call(tool, Map.of("query", "order")).text());
+            }
+        }
+    }
+
+    @Test
     void withoutTheContentRole_everyToolIsForbidden() {
         try (McpTestClient client = client(REPOSITORIES_READ)) {
             assertThat(client.call("query_codebase", Map.of("query", "orders")).errorCode()).isEqualTo("FORBIDDEN");

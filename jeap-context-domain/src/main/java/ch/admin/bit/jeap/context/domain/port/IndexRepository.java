@@ -1,6 +1,7 @@
 package ch.admin.bit.jeap.context.domain.port;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -125,15 +126,17 @@ public interface IndexRepository {
     Set<String> indexedRepositoryIds();
 
     /**
-     * Removes a repository from the index: its revisions with their files, chunks and symbols, and its status. Takes
-     * the repository's lease first, so that no run writes while it is removed, and unpublishes its active revision at
-     * once, so that queries no longer see it; then deletes in batches, each in a transaction of its own, so that a
+     * Removes a repository from the index: its revisions with their files, chunks and symbols, and its status. In one
+     * transaction, validates the observed missing-since mark, acquires the lease and unpublishes the active revision.
+     * Queries then stop seeing the index. Deletes in batches, each in a transaction of its own, so that a
      * large repository neither holds a long transaction nor locks the tables. Removal that stops halfway leaves an
      * unpublished remainder, which the next removal of the same repository deletes.
      *
-     * @return false, and nothing removed, if an indexing run holds the repository
+     * A queued request of the repository leaves its batch with it; a batch left without requests ends with the removal.
+     *
+     * @return whether removal succeeded and which batches ended. A stale mark or an active lease prevents removal.
      */
-    boolean remove(String repositoryId, Duration leaseTimeout);
+    Removal remove(String repositoryId, Instant missingSince, Duration leaseTimeout);
 
     /** The status of the given repositories, keyed by id; repositories never indexed are absent. */
     Map<String, RepositoryStatus> status(Collection<String> repositoryIds);
@@ -153,5 +156,18 @@ public interface IndexRepository {
      * @param termVersion the version of the term extraction of its chunks
      */
     record ActiveRevision(String commitSha, String selection, int termVersion) {
+    }
+
+    /**
+     * @param removed      false, and nothing removed, if an indexing run holds the repository
+     * @param endedBatches the batches of runs that ended because their last request was the removed repository's
+     */
+    record Removal(boolean removed, List<IndexingQueue.CompletedBatch> endedBatches) {
+
+        public static final Removal NOT_REMOVED = new Removal(false, List.of());
+
+        public Removal {
+            endedBatches = List.copyOf(endedBatches);
+        }
     }
 }

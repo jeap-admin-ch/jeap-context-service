@@ -675,7 +675,7 @@ class IndexingServiceTest {
         }
 
         @Override
-        public boolean remove(String repositoryId, Duration leaseTimeout) {
+        public Removal remove(String repositoryId, java.time.Instant missingSince, Duration leaseTimeout) {
             throw new UnsupportedOperationException("not part of indexing");
         }
 

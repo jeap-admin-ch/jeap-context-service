@@ -1,17 +1,22 @@
 package ch.admin.bit.jeap.context.catalog;
 
+import ch.admin.bit.jeap.context.domain.IndexingProperties;
 import ch.admin.bit.jeap.context.domain.catalog.KnownRepository;
 import ch.admin.bit.jeap.context.domain.catalog.RepositoryCatalog;
 import ch.admin.bit.jeap.context.domain.catalog.SourceReport;
 import ch.admin.bit.jeap.context.domain.indexing.IndexingService;
 import ch.admin.bit.jeap.context.domain.port.RepositoryStatus;
 import ch.admin.bit.jeap.context.domain.port.IndexRepository;
+import ch.admin.bit.jeap.context.domain.port.CatalogStore;
+import ch.admin.bit.jeap.context.domain.port.RepositoryDiscovery;
 import ch.admin.bit.jeap.context.domain.port.SearchFilters;
+import ch.admin.bit.jeap.context.metrics.MicrometerIndexingMetrics;
 import ch.admin.bit.jeap.context.domain.search.HybridSearchService;
 import ch.admin.bit.jeap.context.testsupport.BitbucketStub;
 import ch.admin.bit.jeap.context.testsupport.DiscoveryFixtures;
 import ch.admin.bit.jeap.context.testsupport.GitHubStub;
 import ch.admin.bit.jeap.context.testsupport.IndexingIntegrationTestBase;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -110,6 +115,39 @@ class BitbucketDiscoveryIT extends IndexingIntegrationTestBase {
                 .andExpect(jsonPath("$.source").value(BitbucketStub.SOURCE));
         assertThat(catalog.repository(DiscoveryFixtures.SERVICE).orElseThrow().source())
                 .isEqualTo(GitHubStub.SOURCE);
+    }
+
+    @Test
+    void anotherReplicaReportsTheStoredListingAndUpdatesItsGauge(@Autowired IndexingProperties properties,
+                                                                @Autowired CatalogStore catalogStore,
+                                                                @Autowired RepositoryDiscovery discovery) {
+        var registry = new SimpleMeterRegistry();
+        var reader = new RepositoryCatalog(properties, discovery, catalogStore, store,
+                new MicrometerIndexingMetrics(registry));
+        try {
+            reader.afterSingletonsInstantiated();
+            var gauge = registry.get("jeap.context.discovery.repositories").tag("source", BitbucketStub.SOURCE).gauge();
+            assertThat(gauge.value()).isEqualTo(1);
+
+            BitbucketStub.remove(DiscoveryFixtures.LEDGER_NAME);
+            SourceReport writer = catalog.discover().get(1);
+            reader.refreshStoredListings();
+            SourceReport replica = reader.sources().get(1);
+            assertThat(replica.listedAt()).isEqualTo(writer.listedAt());
+            assertThat(replica.found()).isEqualTo(3).isEqualTo(writer.found());
+            assertThat(replica.skipped()).containsExactlyElementsOf(writer.skipped());
+            assertThat(replica.skipped()).extracting(SourceReport.Skipped::name).contains(DiscoveryFixtures.OFFLINE_NAME);
+            assertThat(gauge.value()).isEqualTo(0);
+
+            BitbucketStub.remove(DiscoveryFixtures.OFFLINE_NAME);
+            catalog.discover();
+            reader.refreshStoredListings();
+            assertThat(reader.sources().get(1).skipped()).extracting(SourceReport.Skipped::name)
+                    .doesNotContain(DiscoveryFixtures.OFFLINE_NAME);
+        } finally {
+            reader.destroy();
+            registry.close();
+        }
     }
 
     @Test

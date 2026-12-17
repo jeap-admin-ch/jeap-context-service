@@ -185,11 +185,13 @@ public class IndexingTools {
     public Statistics getStatistics(
             @McpToolParam(description = "Only this repository", required = false) String repository,
             @McpToolParam(description = "Limit the results to this corpus (see get_statistics)", required = false) String corpus) {
+        String wanted = blankToNull(corpus);
+        requireKnownCorpus(wanted);
         List<RepositoryOverview.Entry> entries = repository == null || repository.isBlank()
-                ? overview.all(true, corpus)
+                ? overview.all(true, wanted)
                 : List.of(overview.one(requireKnown(repository), true).orElseThrow());
         return new Statistics(entries.stream()
-                .filter(entry -> corpus == null || entry.repository().corpus().equals(corpus))
+                .filter(entry -> wanted == null || entry.repository().corpus().equals(wanted))
                 .map(IndexingTools::statistics).toList());
     }
 
@@ -197,10 +199,24 @@ public class IndexingTools {
         if (repository != null && !repository.isBlank()) {
             requireKnown(repository);
         }
+        String wanted = blankToNull(corpus);
+        requireKnownCorpus(wanted);
         return catalog.repositories().stream()
-                .filter(entry -> corpus == null || entry.repository().corpus().equals(corpus))
+                .filter(entry -> wanted == null || entry.repository().corpus().equals(wanted))
                 .filter(entry -> repository == null || repository.isBlank() || entry.id().equals(repository))
                 .map(entry -> entry.id()).toList();
+    }
+
+    private void requireKnownCorpus(String corpus) {
+        if (corpus == null) {
+            return;
+        }
+        var corpora = new java.util.TreeSet<String>();
+        catalog.repositories().forEach(entry -> corpora.add(entry.repository().corpus()));
+        if (!corpora.contains(corpus)) {
+            throw new McpToolException("CORPUS_NOT_FOUND",
+                    "Unknown corpus '%s'. Known corpora: %s.".formatted(corpus, String.join(", ", corpora)));
+        }
     }
 
     private String requireKnown(String repository) {
@@ -221,6 +237,11 @@ public class IndexingTools {
             throw new McpToolException("INVALID_CONTENT_KIND",
                     "contentKind must be one of 'source', 'documentation', 'config' or 'test'.");
         }
+    }
+
+    /** Agents often send an empty string for a parameter they leave out. */
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     private static String lowerCase(String value) {

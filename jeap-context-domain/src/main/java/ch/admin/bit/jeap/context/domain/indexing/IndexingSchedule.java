@@ -45,7 +45,7 @@ public class IndexingSchedule implements InitializingBean, DisposableBean {
         scheduler.initialize();
         var trigger = new CronTrigger(cron, zone);
         var tick = new AtomicReference<Instant>();
-        scheduler.schedule(() -> jobs.submitAll(false, IndexingJobs.Trigger.SCHEDULE, tick.get()), context -> {
+        scheduler.schedule(() -> jobs.schedule(tick.get()), context -> {
             var next = trigger.nextExecution(context);
             tick.set(next);
             return next;

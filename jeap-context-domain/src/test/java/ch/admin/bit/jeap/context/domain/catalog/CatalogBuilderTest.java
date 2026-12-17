@@ -15,17 +15,17 @@ import static org.assertj.core.api.Assertions.tuple;
 class CatalogBuilderTest {
 
     private static final IndexingProperties.Repository CONFIGURED_PORTAL = new IndexingProperties.Repository(
-            "example-services-portal", "https://example.org/configured/wvs-portal.git", "main", null, null, null, "default");
+            "example-services-portal", "https://example.org/configured/shop-portal.git", "main", null, null, null, "default");
 
     @Test
     void configuredRepositoriesComeFirst_thenTheSourcesInTheirOrder_eachByName() {
         CatalogBuilder.Built built = CatalogBuilder.build(List.of(CONFIGURED_PORTAL),
                 List.of(source("Example-Services"), source("Example-Orders-Input")),
-                Map.of("github:Example-Services", listing(repository("zoll"), repository("Archive")),
+                Map.of("github:Example-Services", listing(repository("stock"), repository("Archive")),
                         "github:Example-Orders-Input", listing(repository("api"))));
 
         assertThat(built.repositories()).extracting(KnownRepository::id)
-                .containsExactly("example-services-portal", "example-services-archive", "example-services-zoll", "example-orders-input-api");
+                .containsExactly("example-services-portal", "example-services-archive", "example-services-stock", "example-orders-input-api");
         assertThat(built.repositories()).extracting(KnownRepository::source)
                 .containsExactly("configured", "github:Example-Services", "github:Example-Services", "github:Example-Orders-Input");
     }
@@ -33,15 +33,15 @@ class CatalogBuilderTest {
     @Test
     void aDiscoveredRepository_isIndexedLikeAConfiguredOne_withTheSettingsOfItsSource() {
         IndexingProperties.Source source = new IndexingProperties.Source("Example-Services", null, "sample-app", null, null,
-                null, false, false, "wvs-", List.of("**/*.xsd"), List.of("legacy/**"), "default");
+                null, false, false, "shop-", List.of("**/*.xsd"), List.of("legacy/**"), "default");
 
         KnownRepository known = CatalogBuilder.build(List.of(), List.of(source),
-                Map.of("github:Example-Services", listing(new DiscoveredRepository("Zoll_Tarif",
-                        "https://github.com/Example-Services/Zoll_Tarif.git", "develop", false, false))))
+                Map.of("github:Example-Services", listing(new DiscoveredRepository("Stock_List",
+                        "https://github.com/Example-Services/Stock_List.git", "develop", false, false))))
                 .repositories().getFirst();
 
-        assertThat(known.repository()).isEqualTo(new IndexingProperties.Repository("wvs-zoll-tarif",
-                "https://github.com/Example-Services/Zoll_Tarif.git", "develop", List.of("legacy/**"), "sample-app",
+        assertThat(known.repository()).isEqualTo(new IndexingProperties.Repository("shop-stock-list",
+                "https://github.com/Example-Services/Stock_List.git", "develop", List.of("legacy/**"), "sample-app",
                 List.of("**/*.xsd"), "default"));
         assertThat(known.source()).isEqualTo("github:Example-Services");
     }
@@ -78,14 +78,14 @@ class CatalogBuilderTest {
     @Test
     void repositoryPatterns_includeAndExclude_byGlobOverTheWholeName_ignoringCase() {
         IndexingProperties.Source source = new IndexingProperties.Source("Example-Services", null, null, null,
-                List.of("wvs-*", "zoll-?"), List.of("*infra*", "*-{tmp,temp}"), false, false, "wvs", null, null, "default");
+                List.of("shop-*", "stock-?"), List.of("*infra*", "*-{tmp,temp}"), false, false, "shop", null, null, "default");
 
         CatalogBuilder.Built built = CatalogBuilder.build(List.of(), List.of(source), Map.of("github:Example-Services",
-                listing(repository("wvs-portal"), repository("WVS-Infra-Config"), repository("wvs-portal-temp"),
-                        repository("zoll-a"), repository("zoll-ab"), repository("other"))));
+                listing(repository("shop-portal"), repository("SHOP-Infra-Config"), repository("shop-portal-temp"),
+                        repository("stock-a"), repository("stock-ab"), repository("other"))));
 
-        assertThat(built.repositories()).extracting(KnownRepository::id).containsExactly("wvs-wvs-portal",
-                "wvs-zoll-a");
+        assertThat(built.repositories()).extracting(KnownRepository::id).containsExactly("shop-shop-portal",
+                "shop-stock-a");
         assertThat(built.counts().get("github:Example-Services").excludedByPattern()).isEqualTo(4);
     }
 
@@ -96,7 +96,7 @@ class CatalogBuilderTest {
 
         assertThat(built.repositories()).singleElement().satisfies(known -> {
             assertThat(known.source()).isEqualTo("configured");
-            assertThat(known.repository().uri()).isEqualTo("https://example.org/configured/wvs-portal.git");
+            assertThat(known.repository().uri()).isEqualTo("https://example.org/configured/shop-portal.git");
         });
         assertThat(built.counts().get("github:Example-Services").skipped()).containsExactly(new SourceReport.Skipped(
                 "Portal", "example-services-portal", "the id is taken by a configured repository"));
@@ -105,12 +105,12 @@ class CatalogBuilderTest {
     @Test
     void amongSourcesWithTheSamePrefix_theFirstInTheConfigurationWins() {
         CatalogBuilder.Built built = CatalogBuilder.build(List.of(),
-                List.of(prefixed("Example-Frontend", "wvs"), prefixed("Example-Services", "wvs-")),
+                List.of(prefixed("Example-Frontend", "shop"), prefixed("Example-Services", "shop-")),
                 Map.of("github:Example-Services", listing(repository("common-config")),
                         "github:Example-Frontend", listing(repository("common-config"))));
 
         assertThat(built.repositories()).singleElement().satisfies(known -> {
-            assertThat(known.id()).isEqualTo("wvs-common-config");
+            assertThat(known.id()).isEqualTo("shop-common-config");
             assertThat(known.source()).isEqualTo("github:Example-Frontend");
         });
         assertThat(built.counts().get("github:Example-Services").skipped()).singleElement()
@@ -151,12 +151,12 @@ class CatalogBuilderTest {
     @Test
     void theIdsOfSources_carryTheirNames_orTheirPrefixes() {
         CatalogBuilder.Built built = CatalogBuilder.build(List.of(),
-                List.of(source("Example-Frontend"), prefixed("Example-Services", "wvs-")),
+                List.of(source("Example-Frontend"), prefixed("Example-Services", "shop-")),
                 Map.of("github:Example-Services", listing(repository("common-config")),
                         "github:Example-Frontend", listing(repository("common-config"))));
 
         assertThat(built.repositories()).extracting(KnownRepository::id)
-                .containsExactly("example-frontend-common-config", "wvs-common-config");
+                .containsExactly("example-frontend-common-config", "shop-common-config");
     }
 
     @Test
