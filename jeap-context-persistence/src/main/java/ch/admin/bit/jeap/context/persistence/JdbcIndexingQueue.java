@@ -90,28 +90,59 @@ public class JdbcIndexingQueue implements IndexingQueue {
         repositories.forEach(repository -> submissions.put(repository.id(), null));
         // A consistent lock order also permits two different discovery snapshots to be submitted concurrently.
         for (Repository repository : repositories.stream().sorted(Comparator.comparing(Repository::id)).toList()) {
-            jdbc.update("INSERT INTO repository_state(repository_id, corpus) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                    repository.id(), repository.corpus());
-            Submission previous = jdbc.queryForObject("""
-                    SELECT CASE WHEN run_state = 'RUNNING' AND run_started_at > now() - (? * interval '1 millisecond')
-                                THEN 'ALREADY_RUNNING'
-                                WHEN queued_at IS NOT NULL THEN 'ALREADY_QUEUED' ELSE 'ACCEPTED' END
-                    FROM repository_state WHERE repository_id = ? FOR UPDATE
-                    """, Submission.class, leaseTimeout.toMillis(), repository.id());
-            if (previous == Submission.ACCEPTED) {
-                jdbc.update("""
-                        UPDATE repository_state SET corpus = ?, queued_at = clock_timestamp(), force_index = ?, batch_id = ?
-                        WHERE repository_id = ?
-                        """, repository.corpus(), force, batch, repository.id());
-            } else if (previous == Submission.ALREADY_QUEUED && force) {
-                jdbc.update("UPDATE repository_state SET force_index = true WHERE repository_id = ?", repository.id());
-            }
-            submissions.put(repository.id(), previous);
+            submissions.put(repository.id(), submitRepository(repository, force, batch));
         }
         if (batch != null && !submissions.containsValue(Submission.ACCEPTED)) {
             jdbc.update("DELETE FROM indexing_batch WHERE id = ?", batch);
         }
         return submissions;
+    }
+
+    private Submission submitRepository(Repository repository, boolean force, UUID batch) {
+        String id = repository.id();
+        while (true) {
+            // The common no-op paths only read committed state, leaving the row free for heartbeats.
+            Submission observed = submissionState(id, false);
+            if (observed == Submission.ALREADY_RUNNING || (observed == Submission.ALREADY_QUEUED && !force)) {
+                return observed;
+            }
+            if (observed == null && jdbc.update("""
+                    INSERT INTO repository_state(repository_id, corpus, queued_at, force_index, batch_id)
+                    VALUES (?, ?, clock_timestamp(), ?, ?) ON CONFLICT DO NOTHING
+                    """, id, repository.corpus(), force, batch) == 1) {
+                return Submission.ACCEPTED;
+            }
+
+            jdbc.execute("SAVEPOINT queue_submission");
+            Submission locked = submissionState(id, true);
+            if (locked == Submission.ACCEPTED) {
+                jdbc.update("""
+                        UPDATE repository_state SET corpus = ?, queued_at = clock_timestamp(), force_index = ?, batch_id = ?
+                        WHERE repository_id = ?
+                        """, repository.corpus(), force, batch, id);
+            } else if (locked == Submission.ALREADY_QUEUED && force) {
+                jdbc.update("UPDATE repository_state SET force_index = true WHERE repository_id = ?", id);
+            } else {
+                // A worker may have claimed the row since the first read. Drop this lock before processing the batch.
+                jdbc.execute("ROLLBACK TO SAVEPOINT queue_submission");
+            }
+            jdbc.execute("RELEASE SAVEPOINT queue_submission");
+            if (locked != null) {
+                return locked;
+            }
+            // Cleanup deleted the row between the lookup and the lock. Try to insert it again.
+        }
+    }
+
+    private Submission submissionState(String id, boolean lock) {
+        String sql = """
+                SELECT CASE WHEN run_state = 'RUNNING' AND run_started_at > clock_timestamp() - (? * interval '1 millisecond')
+                            THEN 'ALREADY_RUNNING'
+                            WHEN queued_at IS NOT NULL THEN 'ALREADY_QUEUED' ELSE 'ACCEPTED' END
+                FROM repository_state WHERE repository_id = ?
+                """;
+        return jdbc.queryForList(lock ? sql + " FOR UPDATE" : sql, Submission.class, leaseTimeout.toMillis(), id)
+                .stream().findFirst().orElse(null);
     }
 
     @Override

@@ -18,16 +18,19 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 class IndexingQueueIT extends IndexingIntegrationTestBase {
     @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods = false)
@@ -36,6 +39,44 @@ class IndexingQueueIT extends IndexingIntegrationTestBase {
 
     @Autowired
     private JdbcTemplate admin;
+
+    @Test
+    void blockedBatchSubmissionLeavesRunningJobsAvailableForRenewal(@Autowired IndexingQueue queue,
+                                                                    @Autowired DataSource db) throws Exception {
+        var running = new Repository("batch-lock-a", "https://example.org/a", null, null, null, null, "apps");
+        var waiting = new Repository("batch-lock-b", "https://example.org/b", null, null, null, null, "apps");
+        var both = List.of(running, waiting);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            queue.submit(both, false, null);
+            var claim = queue.claim("batch-lock-test", Duration.ofMinutes(5), List.of(running.id())).orElseThrow();
+            var before = admin.queryForObject("SELECT run_started_at FROM repository_state WHERE repository_id = ?",
+                    Timestamp.class, running.id());
+            try (var lock = db.getConnection(); var statement = lock.prepareStatement(
+                    "SELECT pg_backend_pid() FROM repository_state WHERE repository_id = ? FOR UPDATE")) {
+                lock.setAutoCommit(false);
+                statement.setString(1, waiting.id());
+                try (var result = statement.executeQuery()) {
+                    assertThat(result.next()).isTrue();
+                    int blocker = result.getInt(1);
+                    var submit = executor.submit(() -> queue.submit(both, true, null));
+                    await().atMost(Duration.ofSeconds(5)).until(() -> admin.queryForObject("""
+                            SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                                WHERE datname = current_database() AND ? = ANY(pg_blocking_pids(pid)))
+                            """, Boolean.class, blocker));
+                    queue.renew(claim.owner());
+                    assertThat(admin.queryForObject("SELECT run_started_at FROM repository_state WHERE repository_id = ?",
+                            Timestamp.class, running.id())).isAfter(before);
+                    lock.rollback();
+                    assertThat(submit.get(5, TimeUnit.SECONDS)).containsExactlyInAnyOrderEntriesOf(Map.of(
+                            running.id(), Submission.ALREADY_RUNNING, waiting.id(), Submission.ALREADY_QUEUED));
+                } finally {
+                    lock.rollback();
+                }
+            }
+        } finally {
+            admin.update("DELETE FROM repository_state WHERE repository_id IN (?, ?)", running.id(), waiting.id());
+        }
+    }
 
     @Test
     void replicasShareJobsRecoverExpiredClaimsAndCompleteTheBatchOnce() throws Exception {
