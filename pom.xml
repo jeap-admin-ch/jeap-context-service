@@ -28,13 +28,13 @@
     <parent>
         <groupId>ch.admin.bit.jeap</groupId>
         <artifactId>jeap-spring-boot-parent</artifactId>
-        <version>42.2.0</version>
+        <version>43.4.0</version>
         <relativePath/> <!-- lookup parent from repository -->
     </parent>
 
     <artifactId>jeap-context-service</artifactId>
     <name>${project.groupId}:${project.artifactId}</name>
-    <version>0.2.0-SNAPSHOT</version>
+    <version>1.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <properties>
@@ -44,8 +44,8 @@
         <!-- The embedding model runs on ONNX Runtime with the Hugging Face tokenizer of DJL - the versions Spring AI
              2.0.2 (managed by the parent) uses for its transformers module, without its PyTorch engine
              (see OnnxEmbeddingModel). -->
-        <onnxruntime.version>1.21.1</onnxruntime.version>
-        <djl.version>0.36.0</djl.version>
+        <onnxruntime.version>1.32.0</onnxruntime.version>
+        <djl.version>0.41.0</djl.version>
         <!-- The all-MiniLM-L6-v2 model and tokenizer, as LangChain4j publishes them in a jar: used as a resource only
              (classpath:all-minilm-l6-v2.onnx), none of LangChain4j's code. Spring AI's own jar holds a Git LFS pointer
              instead of the model, which is why it would download the model at runtime. -->
@@ -57,7 +57,7 @@
         <tree-sitter-typescript.version>0.23.2</tree-sitter-typescript.version>
         <!-- Signs the GitHub App's JWT. Not managed by the parent; the version Spring Security brings along for the
              resource server, so that the reactor has only one. -->
-        <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
+        <nimbus-jose-jwt.version>10.11.1</nimbus-jose-jwt.version>
     </properties>
 
     <modules>
@@ -77,42 +77,42 @@
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-domain</artifactId>
-                <version>0.2.0-SNAPSHOT</version>
+                <version>1.0.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-git</artifactId>
-                <version>0.2.0-SNAPSHOT</version>
+                <version>1.0.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-persistence</artifactId>
-                <version>0.2.0-SNAPSHOT</version>
+                <version>1.0.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-embedding</artifactId>
-                <version>0.2.0-SNAPSHOT</version>
+                <version>1.0.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-metrics</artifactId>
-                <version>0.2.0-SNAPSHOT</version>
+                <version>1.0.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-mcp</artifactId>
-                <version>0.2.0-SNAPSHOT</version>
+                <version>1.0.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-web</artifactId>
-                <version>0.2.0-SNAPSHOT</version>
+                <version>1.0.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>ch.admin.bit.jeap</groupId>
                 <artifactId>jeap-context-treesitter</artifactId>
-                <version>0.2.0-SNAPSHOT</version>
+                <version>1.0.0-SNAPSHOT</version>
             </dependency>
             <dependency>
                 <groupId>io.github.bonede</groupId>

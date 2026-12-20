@@ -3,6 +3,14 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-20
+
+### Dependencies
+- **ch.admin.bit.jeap:jeap-spring-boot-parent**: 42.2.0 → 43.4.0 (major)
+- **com.microsoft.onnxruntime:onnxruntime**: 1.21.1 → 1.32.0 (minor)
+- **ai.djl.huggingface:tokenizers**: 0.36.0 → 0.41.0 (minor)
+- **com.nimbusds:nimbus-jose-jwt**: 10.9.1 → 10.11.1 (minor)
+
 ## [0.2.0] - 2026-12-16
 
 ### Changed
