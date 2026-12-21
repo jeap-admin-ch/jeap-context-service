@@ -18,4 +18,16 @@ class OnnxEmbeddingModelTest {
         assertThat(pooled[0]).isCloseTo((float) (1 / Math.sqrt(2)), within(1e-6f));
         assertThat(pooled[1]).isCloseTo((float) (1 / Math.sqrt(2)), within(1e-6f));
     }
+
+    @Test
+    void first_takesTheFirstToken_andNormalises() {
+        float[][][] tokens = {{{3, 4}, {1, 0}}};
+
+        float[] pooled = OnnxEmbeddingModel.first(tokens)[0];
+
+        assertThat(pooled[0]).isCloseTo(0.6f, within(1e-6f));
+        assertThat(pooled[1]).isCloseTo(0.8f, within(1e-6f));
+        // the token embeddings themselves are left as they are
+        assertThat(tokens[0][0]).containsExactly(3, 4);
+    }
 }

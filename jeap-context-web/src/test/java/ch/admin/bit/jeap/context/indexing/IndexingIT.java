@@ -207,6 +207,12 @@ class IndexingIT extends IndexingIntegrationTestBase {
         assertThat(meterRegistry.find("jeap.context.search.results").summary()).isNotNull();
     }
 
+    @Test
+    void embeddingDimensions_areReadFromTheSchema() {
+        // the startup check against the model passes silently when the schema fixes no dimensions
+        assertThat(store.embeddingDimensions()).hasValue(384);
+    }
+
     private RepositoryStatus.ActiveRevision active(String repositoryId) {
         return store.status(List.of(repositoryId)).get(repositoryId).activeRevision();
     }

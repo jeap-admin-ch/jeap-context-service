@@ -26,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -377,6 +378,18 @@ public class JdbcIndexRepository implements IndexRepository {
     public boolean hasTermFrequencies() {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM term_frequency_basis)",
                 Boolean.class));
+    }
+
+    /** The type modifier of {@code chunk.embedding}: for pgvector's {@code vector(n)} its dimensions, else -1. */
+    @RetryOnDatabaseFailover
+    @Transactional(readOnly = true)
+    @Override
+    public OptionalInt embeddingDimensions() {
+        Integer modifier = jdbc.queryForObject("""
+                SELECT atttypmod FROM pg_attribute
+                WHERE attrelid = 'chunk'::regclass AND attname = 'embedding' AND NOT attisdropped
+                """, Integer.class);
+        return modifier == null || modifier < 1 ? OptionalInt.empty() : OptionalInt.of(modifier);
     }
 
     /**

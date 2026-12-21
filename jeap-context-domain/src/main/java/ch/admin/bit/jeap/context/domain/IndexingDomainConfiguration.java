@@ -1,6 +1,7 @@
 package ch.admin.bit.jeap.context.domain;
 
 import ch.admin.bit.jeap.context.domain.catalog.RepositoryCatalog;
+import ch.admin.bit.jeap.context.domain.indexing.EmbeddingDimensionsCheck;
 import ch.admin.bit.jeap.context.domain.indexing.IndexingJobs;
 import ch.admin.bit.jeap.context.domain.indexing.IndexingSchedule;
 import ch.admin.bit.jeap.context.domain.indexing.IndexingService;
@@ -20,6 +21,7 @@ import ch.admin.bit.jeap.context.domain.navigation.CodeNavigation;
 import ch.admin.bit.jeap.context.domain.port.IndexRepository;
 import ch.admin.bit.jeap.context.domain.search.HybridSearchService;
 import ch.admin.bit.jeap.context.domain.search.TermStatistics;
+import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -36,6 +38,11 @@ import org.springframework.context.annotation.Import;
 @Import({RepositoryCatalog.class, IndexingService.class, IndexingJobs.class, IndexingSchedule.class,
         RepositoryOverview.class, HybridSearchService.class, CodeNavigation.class})
 public class IndexingDomainConfiguration {
+
+    @Bean
+    EmbeddingDimensionsCheck embeddingDimensionsCheck(EmbeddingModel embeddingModel, IndexRepository index) {
+        return new EmbeddingDimensionsCheck(embeddingModel, index);
+    }
 
     @Bean
     TermStatistics termStatistics(IndexRepository index) {

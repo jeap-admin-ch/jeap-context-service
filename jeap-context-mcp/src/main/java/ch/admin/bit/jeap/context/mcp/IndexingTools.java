@@ -52,14 +52,13 @@ public class IndexingTools {
     @McpTool(name = "query_codebase", description = """
             Searches the source code, documentation and configuration of the indexed Git repositories with a \
             natural-language question or with exact identifiers (any spelling), configuration keys, headings, file \
-            names or paths. Combines semantic and keyword search. The indexed content is in English: ask in English \
-            for the best results. Returns matching excerpts with repository, commit, file path and line range; read \
-            more of a file with read_file. Test code is left out unless the question is about testing (it contains \
-            a word like test, testing, JUnit, Mockito, mock, assert, fixture or IT, or a test class name such as \
-            OrderServiceTest). Set includeTests=true when you need usage examples of a class or API, or when writing \
-            or fixing tests; contentKind=test searches only tests. When test code was left out, testsExcluded counts \
-            the test excerpts that match the query by its words or names (up to 20) and topTestFiles names the best \
-            of their files.""",
+            names or paths. Combines semantic and keyword search. {search-languages} Returns matching excerpts \
+            with repository, commit, file path and line range; read more of a file with read_file. Test code is \
+            left out unless the question is about testing (it contains a word like test, testing, JUnit, Mockito, \
+            mock, assert, fixture or IT, or a test class name such as OrderServiceTest). Set includeTests=true when \
+            you need usage examples of a class or API, or when writing or fixing tests; contentKind=test searches \
+            only tests. When test code was left out, testsExcluded counts the test excerpts that match the query by \
+            its words or names (up to 20) and topTestFiles names the best of their files.""",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
     public QueryResult queryCodebase(
             @McpToolParam(description = "What to look for: a question, identifiers, keys, file names, paths or words",
@@ -104,8 +103,8 @@ public class IndexingTools {
     @McpTool(name = "search_documentation", description = """
             Searches the documentation of the indexed repositories - Markdown, AsciiDoc, text and files below docs/ \
             - and returns the best matching documents, each once, with the section that matched best. Files below \
-            test directories are test code, not documentation. The documentation is in English: ask in English for \
-            the best results. Read a whole document with read_file.""",
+            test directories are test code, not documentation. {search-languages} Read a whole document with \
+            read_file.""",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
     public DocumentationResult searchDocumentation(
             @McpToolParam(description = "What to look for", required = true) String query,

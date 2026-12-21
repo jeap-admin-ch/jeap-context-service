@@ -23,6 +23,7 @@ public class EmbeddingAutoConfiguration {
                 ModelResources.read(resourceLoader, properties.tokenizerUri(), properties.tokenizerSha256()),
                 properties.maxTokens(),
                 properties.dimensions(),
-                properties.threads());
+                properties.threads(),
+                properties.profile());
     }
 }

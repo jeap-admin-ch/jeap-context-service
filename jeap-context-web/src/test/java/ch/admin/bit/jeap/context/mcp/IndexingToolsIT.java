@@ -43,6 +43,20 @@ class IndexingToolsIT extends IndexingIntegrationTestBase {
     }
 
     @Test
+    void searchToolDescriptions_nameTheLanguagesOfTheEmbeddingModel() {
+        // the stand-in model of the tests declares no languages
+        try (McpTestClient client = client(CONTENT_READ)) {
+            assertThat(client.listTools())
+                    .filteredOn(tool -> List.of("query_codebase", "search_documentation").contains(tool.name()))
+                    .hasSize(2)
+                    .allSatisfy(tool -> assertThat(tool.description())
+                            .doesNotContain("{search-languages}")
+                            .contains("Ask in the language of the indexed content for the best results.")
+                            .contains("The keyword search matches words as they are written in the content."));
+        }
+    }
+
+    @Test
     void queryCodebase_returnsLocatedExcerpts() {
         try (McpTestClient client = client(CONTENT_READ)) {
             McpTestClient.ToolResult result = client.call("query_codebase",

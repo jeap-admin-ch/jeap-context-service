@@ -1,0 +1,158 @@
+# Sample configuration of a service using Acme Platform. Values shown are the defaults unless noted otherwise.
+spring:
+  application:
+    name: permit-service
+  datasource:
+    url: jdbc:postgresql://permit-db.example.ch:5432/permit
+    username: permit
+    password: ${db-password}
+
+server:
+  port: 8443
+
+management:
+  server:
+    port: 9090
+
+acme:
+  platform:
+    security:
+      issuer: https://auth.example.org/realms/acme
+      jwks-uri: https://auth.example.org/realms/acme/keys
+      audience: permit-service
+
+    rest-client:
+      token-refresh-margin: 30s
+      clients:
+        pricing:
+          base-url: https://pricing.example.org
+          grant: client-credentials
+          client-id: permit-service
+          client-secret: ${pricing-client-secret}
+          token-uri: https://auth.example.org/realms/acme/token
+        address:
+          base-url: https://address.example.org
+          grant: propagate
+
+    tls:
+      server:
+        enabled: true
+        certificate: /etc/tls/server/tls.crt
+        private-key: /etc/tls/server/tls.key
+        reload-interval: 1m
+      truststore:
+        include-defaults: true
+        extra-certificates-dir: /etc/tls/extra
+
+    outbox:
+      relay:
+        poll-interval: 500ms
+        batch-size: 100
+        lease-duration: 30s
+      cleanup:
+        retention: 7d
+        cron: "0 15 3 * * *"
+
+    inbox:
+      housekeeping:
+        cron: "0 30 2 * * *"
+        batch-size: 500
+
+    messaging:
+      schema-registry:
+        url: https://schemas.example.org
+        auto-register: false
+      error-handling:
+        retry:
+          initial-interval: 1s
+          multiplier: 2.0
+          max-interval: 1m
+          max-attempts: 5
+
+    idempotency:
+      retention: 30d
+      cleanup-cron: "0 0 4 * * *"
+
+    audit:
+      enabled: true
+      forward:
+        topic: audit-events
+        batch-size: 200
+      local-retention: 14d
+
+    crypto:
+      kms:
+        url: https://kms.example.ch
+      dek-cache-ttl: 10m
+      keys:
+        customer-data:
+          kek-id: kek/permit-service/customer-data
+      re-encryption:
+        enabled: false
+        batch-size: 500
+
+    db-migration:
+      enabled: true
+      validate-on-startup: true
+      lock-timeout: 30s
+
+    tracing:
+      enabled: true
+      sampling-probability: 0.1
+      exporter:
+        endpoint: https://otel-collector.example.org:4318
+
+    logging:
+      runtime-level-ttl: 1h
+
+    health:
+      readiness:
+        include: [db, broker, migrations]
+        db-timeout: 2s
+
+    shutdown:
+      drain-delay: 5s
+      timeout: 30s
+
+    config:
+      server-url: https://config.example.org
+      application: permit-service
+      fail-fast: true
+
+    secrets:
+      store-url: https://secrets.example.org
+      path: services/permit-service
+
+    scheduling:
+      pool-size: 4
+      lock:
+        table: scheduler_lock
+        default-hold-at-most: 10m
+
+    cache:
+      caches:
+        fee-tables:
+          maximum-size: 500
+          expire-after-write: 1h
+        partner-settings:
+          maximum-size: 10000
+          expire-after-write: 10m
+          distributed-eviction: true
+
+    features:
+      flags:
+        online-payment:
+          enabled: false
+          description: Pay permit fees online instead of by invoice
+          owner: team-permit
+          expires: 2027-03-31
+
+    archive:
+      url: https://archive.example.org
+      timeout: 60s
+      max-size: 50MB
+
+    web:
+      openapi:
+        title: Permit Service API
+        enabled: true

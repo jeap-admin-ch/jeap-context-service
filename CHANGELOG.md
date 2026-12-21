@@ -3,6 +3,23 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-22
+
+### Added
+
+- Configurable pooling (`mean`, `cls`), query and passage prefixes and languages of the embedding model.
+- granite-embedding-107m-multilingual, the recommended model for German and English content, as the artifact
+  `ch.admin.bit.jeap:jeap-embedding-model-granite-embedding-107m-multilingual`.
+- The descriptions of `query_codebase` and `search_documentation` name the languages of the model.
+
+### Changed
+
+- **Breaking:** the default model all-MiniLM-L6-v2 comes from `ch.admin.bit.jeap:jeap-embedding-model-all-minilm-l6-v2`:
+  instances embed their content again once, see docs/operations.md#upgrade-from-200-to-300.
+- The startup fails if the model's dimensions differ from the configuration or the database schema.
+- A change of the pooling or the passage prefix re-embeds every file.
+- With a multilingual model, the typo correction applies to the keyword search only.
+
 ## [2.0.0] - 2026-12-22
 
 ### Dependencies

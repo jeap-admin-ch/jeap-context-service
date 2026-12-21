@@ -2,6 +2,7 @@ package ch.admin.bit.jeap.context.domain.search;
 
 import ch.admin.bit.jeap.context.domain.IndexingProperties;
 import ch.admin.bit.jeap.context.domain.catalog.RepositoryCatalog;
+import ch.admin.bit.jeap.context.domain.indexing.EmbeddingIdentity;
 import ch.admin.bit.jeap.context.domain.port.ChunkRetrieval;
 import ch.admin.bit.jeap.context.domain.port.ChunkRetrieval.ExactMatches;
 import ch.admin.bit.jeap.context.domain.port.ChunkRetrieval.TermFrequencies;
@@ -129,6 +130,57 @@ class HybridSearchServiceTest {
         verify(retrieval).exactIdentifiers(any(), eq(filters), anyInt());
         verify(retrieval).lexical(any(), any(), anyInt());
         verify(retrieval).exactIdentifiers(any(), any(), anyInt());
+    }
+
+    @Test
+    void theQuery_isEmbeddedInTheFormTheModelExpects() {
+        PrefixingModel model = mock(PrefixingModel.class);
+        when(model.query(anyString())).thenAnswer(invocation -> "query: " + invocation.getArgument(0));
+        when(model.embed(anyString())).thenReturn(new float[]{1f});
+        IndexingProperties properties = properties();
+        HybridSearchService prefixed = new HybridSearchService(retrieval, model, metrics, properties,
+                new RepositoryCatalog(properties, null, null, null, null));
+
+        prefixed.search("Wie werden Gebühren berechnet?", ALL, 5);
+
+        verify(model).embed("query: Wie werden Gebühren berechnet?");
+        verify(model, never()).passage(anyString());
+    }
+
+    @Test
+    void aWordNoChunkContains_isEmbeddedCorrected_byAModelOfOneLanguage_andAsWritten_byAMultilingualOne() {
+        assertThat(embeddedWithLanguages(List.of("en"))).isEqualTo("Wann endet die first?");
+        assertThat(embeddedWithLanguages(List.of("en", "de"))).isEqualTo("Wann endet die Frist?");
+    }
+
+    /** The text a model of these languages embeds for a German question whose Frist no chunk contains. */
+    private String embeddedWithLanguages(List<String> languages) {
+        PrefixingModel model = mock(PrefixingModel.class);
+        when(model.languages()).thenReturn(languages);
+        when(model.query(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(model.embed(anyString())).thenReturn(new float[]{1f});
+        ChunkRetrieval english = mock(ChunkRetrieval.class);
+        when(english.termFrequencies(any())).thenReturn(new TermFrequencies(100, Map.of("first", 5)));
+        when(english.similarTerms(any(), anyInt(), anyInt())).thenReturn(new ChunkRetrieval.SimilarTerms(true,
+                Map.of("frist", List.of(new ChunkRetrieval.SimilarTerm("first", 5, 0.5))), Map.of("frist", 0)));
+        when(english.exactIdentifiers(any(), any(), anyInt())).thenReturn(ExactMatches.NONE);
+        IndexingProperties properties = new Binder(new MapConfigurationPropertySource(Map.of(
+                "jeap.context.repositories[0].id", "repo",
+                "jeap.context.repositories[0].uri", "https://example.org/repo.git")))
+                .bindOrCreate("jeap.context", IndexingProperties.class);
+        new HybridSearchService(english, model, metrics, properties,
+                new RepositoryCatalog(properties, null, null, null, null)).search("Wann endet die Frist?", ALL, 5);
+
+        // the keyword search gets the correction whatever the model
+        verify(english, atLeastOnce()).lexical(argThat(terms -> terms.contains("first") && !terms.contains("frist")), any(),
+                anyInt());
+        ArgumentCaptor<String> embedded = ArgumentCaptor.forClass(String.class);
+        verify(model).embed(embedded.capture());
+        return embedded.getValue();
+    }
+
+    /** A model that says how it expects its inputs. */
+    private interface PrefixingModel extends EmbeddingModel, EmbeddingIdentity {
     }
 
     private static SearchHit hit(String path, int index) {

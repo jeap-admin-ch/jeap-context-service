@@ -1,0 +1,128 @@
+# Konfiguration des Backends des Bewilligungsportals.
+# Werte pro Umgebung kommen aus dem Konfigurationsrepository bewilligungsportal-config und überschreiben diese
+# Vorgaben. Geheimnisse (Passwörter, Schlüssel) stehen nie hier.
+
+spring:
+  application:
+    name: bewilligung-backend
+  datasource:
+    url: jdbc:postgresql://localhost:5432/bewilligung
+    username: lokal
+    password: lokal
+  flyway:
+    # Migrationen laufen beim Start; sie müssen mit der vorherigen Version verträglich sein (Rollback)
+    locations: classpath:db/migration
+  kafka:
+    bootstrap-servers: localhost:9092
+    properties:
+      schema.registry.url: http://localhost:8081
+  mail:
+    host: localhost
+    port: 1025
+
+server:
+  port: 8080
+
+bewilligung:
+
+  gebuehren:
+    # Tarifversionen; massgebend ist das Datum des Einreichens
+    tarife:
+      - version: "2026"
+        gueltig-ab: 2026-01-01
+        grundgebuehr: 80.00
+        hoechstgebuehr: 12000.00
+        freiflaeche-m2: 50
+        erste-stufe-bis-m2: 500
+        ansatz-erste-stufe: 0.90        # CHF pro m² und Tag
+        ansatz-zweite-stufe: 0.50       # CHF pro m² und Tag, Anteil über 500 m²
+        dauerzuschlag-ab-tag: 3
+        dauerzuschlag-pro-tag: 25.00
+        ermaessigung-gemeinnuetzig: 0.50  # Anteil der Zuschläge, nicht der Grundgebühr
+
+  fristen:
+    # Einreichefrist in Kalendertagen vor dem ersten Durchführungstag
+    einreichefrist-tage: 30
+    einreichefrist-grossveranstaltung-tage: 90
+    einreichefrist-informationsstand-tage: 10
+    grossveranstaltung-ab-personen: 1000
+    # Spätester Entscheid und Markierung als dringend, in Kalendertagen vor der Veranstaltung
+    behandlungsfrist-tage: 10
+    dringend-ab-tage: 15
+    # Rückfragen, in Arbeitstagen
+    rueckfrage-frist-arbeitstage: 10
+    rueckfrage-verlaengerung-arbeitstage: 5
+    erinnerung-nach-arbeitstagen: 5
+    letzte-erinnerung-vor-ablauf: 2
+    schonfrist-arbeitstage: 1
+    # Jeden Morgen um 05:30, vor Arbeitsbeginn der Fachabteilung
+    ueberwachung-cron: "0 30 5 * * *"
+
+  visum:
+    # Vier-Augen-Prinzip: ab diesen Werten braucht eine Bewilligung ein Visum
+    gebuehr-ab: 2000.00
+    personen-ab: 1000
+    abweichende-standardauflage: true
+    # Höchstdauer einer befristeten Übertragung des Visumsrechts
+    uebertragung-max-tage: 30
+
+  mail:
+    absender: noreply@bewilligungen.example.ch
+    # Der Versandjob liest die offenen Aufträge aus mail_auftrag
+    versand-intervall: PT1M
+    wiederholungen: [PT1M, PT5M, PT30M]
+    soft-bounce-wiederholung: PT4H
+    soft-bounce-max-versuche: 3
+
+  zahlungen:
+    zahlungsfrist-tage: 30
+    spaetestens-tage-vor-veranstaltung: 5
+    import-cron: "0 15 6 * * MON-FRI"
+    import-verzeichnis: /daten/zahlungen/eingang
+    mahnwesen:
+      erinnerung-nach-tagen: 10
+      mahnung-nach-tagen: 20
+      mahngebuehr: 20.00
+      inkasso-nach-tagen: 30
+
+  datenschutz:
+    # Aufbewahrung bis zur Anonymisierung, ab Abschluss des Gesuchs
+    entwurf-loeschen-nach: P90D
+    abgelehnt-zurueckgezogen-anonymisieren-nach: P1Y
+    bewilligt-anonymisieren-nach: P2Y
+    verwarnung-aufbewahren: P3Y
+    # Erster Sonntag im Monat, nachts
+    anonymisierung-cron: "0 0 2 1-7 * SUN"
+
+  umsysteme:
+    # Lokal zeigen alle Adressen auf die Simulatoren aus compose.yaml
+    adressdienst:
+      url: http://localhost:8090/adressen
+      timeout: PT2S
+    geodienst:
+      url: http://localhost:8090/geodaten
+      timeout: PT5S
+    signaturdienst:
+      url: http://localhost:8090/signatur
+      # Erneuter Versuch für ausstehende Signaturen
+      wiederholung-intervall: PT10M
+
+  events:
+    # Topics für andere Ämter; Schlüssel ist immer die Gesuchsnummer
+    topics:
+      veranstaltung-bewilligt: bewilligung.veranstaltung-bewilligt.v1
+      veranstaltung-abgesagt: bewilligung.veranstaltung-abgesagt.v1
+      gesuch-eingereicht: bewilligung.gesuch-eingereicht.v1
+
+  sprachen:
+    # Sprachen von Portal, E-Mails und Verfügungen; die erste ist der Fallback
+    unterstuetzt: [de, fr, it]
+
+  suche:
+    max-treffer: 500
+
+logging:
+  level:
+    ch.example.bewilligung: INFO
+    # Für die Analyse der Fristen bei Bedarf auf DEBUG setzen
+    ch.example.bewilligung.fristen: INFO

@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -109,6 +110,12 @@ public interface IndexRepository {
 
     /** Whether the term frequencies were ever computed. */
     boolean hasTermFrequencies();
+
+    /**
+     * The number of dimensions the index stores an embedding with - that of the database schema, which every
+     * embedding must have. Empty if the schema does not fix it.
+     */
+    OptionalInt embeddingDimensions();
 
     /**
      * Creates the trigram index over the stored terms that {@code ChunkRetrieval#similarTerms} needs, if the database

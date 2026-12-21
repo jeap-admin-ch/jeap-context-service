@@ -1,0 +1,114 @@
+{
+  "repository": "eval-permits",
+  "language": "de",
+  "questions": [
+    {
+      "id": "permits-gebuehren",
+      "expected": ["docs/gebuehren.md", "src/main/java/ch/example/bewilligung/gebuehren/GebuehrenRechner.java"],
+      "en": "How is the fee for a permit calculated, and is there a discount for non-profit associations?",
+      "de": "Wie wird die Gebühr für eine Bewilligung berechnet, und gibt es eine Ermässigung für gemeinnützige Vereine?"
+    },
+    {
+      "id": "permits-architektur",
+      "expected": ["docs/architektur.md"],
+      "en": "Why did the team build the permit portal as one backend application instead of splitting it into microservices?",
+      "de": "Warum hat das Team das Bewilligungsportal als ein einziges Backend gebaut und nicht in Microservices aufgeteilt?"
+    },
+    {
+      "id": "permits-fachmodell",
+      "expected": ["docs/fachmodell.md"],
+      "en": "Can a single permit application cover several different events, and how does an application relate to the permit that gets issued?",
+      "de": "Kann ein Gesuch mehrere verschiedene Veranstaltungen umfassen, und wie hängt ein Gesuch mit der ausgestellten Bewilligung zusammen?"
+    },
+    {
+      "id": "permits-statusmodell",
+      "expected": ["docs/statusmodell.md", "src/main/java/ch/example/bewilligung/gesuch/GesuchStatus.java"],
+      "en": "Can a case worker reopen a permit application after it was rejected, or put a withdrawn one back into review?",
+      "de": "Kann eine Sachbearbeiterin ein bereits abgelehntes Gesuch nochmals bearbeiten oder ein zurückgezogenes Gesuch wieder prüfen?"
+    },
+    {
+      "id": "permits-fristen",
+      "expected": ["docs/fristen.md"],
+      "en": "Our street festival is in three weeks - can we still apply for the permit, or is it already too late?",
+      "de": "Unser Strassenfest ist in drei Wochen - können wir die Bewilligung noch beantragen, oder ist es schon zu spät?"
+    },
+    {
+      "id": "permits-berechtigungen",
+      "expected": ["docs/berechtigungen.md"],
+      "en": "A case worker cannot issue an expensive permit on her own and the system asks for a second person - why?",
+      "de": "Eine Sachbearbeiterin kann eine teure Bewilligung nicht allein erteilen, das System verlangt eine zweite Person - warum?"
+    },
+    {
+      "id": "permits-auflagen",
+      "expected": ["docs/auflagen.md"],
+      "en": "How does the office check afterwards whether an organiser actually respected the noise and waste rules attached to the permit?",
+      "de": "Wie wird kontrolliert, ob sich die Veranstalter tatsächlich an die Vorgaben zu Lärm und Abfall aus der Bewilligung halten?"
+    },
+    {
+      "id": "permits-verfuegung",
+      "expected": ["docs/verfuegung.md", "src/main/java/ch/example/bewilligung/verfuegung/VerfuegungErsteller.java"],
+      "en": "How is the official decision document for a permit application produced as a PDF and electronically signed?",
+      "de": "Wie wird das amtliche Entscheiddokument zu einem Gesuch als PDF erzeugt und elektronisch unterschrieben?"
+    },
+    {
+      "id": "permits-benachrichtigungen",
+      "expected": ["docs/benachrichtigungen.md"],
+      "en": "An applicant says she never received the confirmation e-mail after submitting her application - where can we check whether sending failed?",
+      "de": "Eine Gesuchstellerin sagt, sie habe nach dem Einreichen nie eine Bestätigung per Mail erhalten - wo sehen wir, ob der Versand scheiterte?"
+    },
+    {
+      "id": "permits-zahlungen",
+      "expected": ["docs/zahlungen.md"],
+      "en": "The organiser paid the permit invoice days ago, but the application still shows it as unpaid - how are payments matched?",
+      "de": "Der Veranstalter hat die Rechnung für die Bewilligung vor Tagen bezahlt, im Gesuch ist sie aber noch offen - wie werden Zahlungen zugeordnet?"
+    },
+    {
+      "id": "permits-schnittstellen",
+      "expected": ["docs/schnittstellen.md"],
+      "en": "Where does the permit application get the size of the occupied area from, and how do other offices learn about decisions?",
+      "de": "Woher kennt die Bewilligungsanwendung die Grösse der belegten Fläche, und wie erfahren andere Ämter von den Entscheiden?"
+    },
+    {
+      "id": "permits-datenschutz",
+      "expected": ["docs/datenschutz.md"],
+      "en": "A former applicant wants to know what we store about him and asks for deletion - how do we handle closed applications?",
+      "de": "Ein früherer Gesuchsteller will wissen, was wir über ihn gespeichert haben, und verlangt die Löschung - wie gehen wir bei abgeschlossenen Gesuchen vor?"
+    },
+    {
+      "id": "permits-datenmigration",
+      "expected": ["docs/datenmigration.md"],
+      "en": "How are the existing applications from the old permit system brought over to the new portal, and when does the switch happen?",
+      "de": "Wie werden die bestehenden Gesuche aus dem alten System ins neue Bewilligungsportal übernommen, und wann wird umgestellt?"
+    },
+    {
+      "id": "permits-betrieb",
+      "expected": ["docs/betrieb.md"],
+      "en": "I'm on call and got an alert that permit applications haven't moved for days - what should I check first?",
+      "de": "Ich habe Pikett und bekomme eine Meldung, dass Gesuche seit Tagen liegen bleiben - was muss ich zuerst prüfen?"
+    },
+    {
+      "id": "permits-deployment",
+      "expected": ["docs/deployment.md"],
+      "en": "Which environments does a change to the permit portal pass through, and who has to approve it before it goes live?",
+      "de": "Über welche Umgebungen geht eine Änderung am Bewilligungsportal, und wer muss sie freigeben, bevor sie live geht?"
+    },
+    {
+      "id": "permits-releases",
+      "expected": ["docs/releases.md"],
+      "en": "How are versions of the permit portal numbered, and what do we tell the business department about each new version?",
+      "de": "Wie werden die Versionen des Bewilligungsportals nummeriert, und was teilen wir der Fachabteilung zu jeder neuen Version mit?"
+    },
+    {
+      "id": "permits-mehrsprachigkeit",
+      "expected": ["docs/mehrsprachigkeit.md"],
+      "en": "An organiser fills in the permit form in French - in which language will the official decision be issued?",
+      "de": "Ein Veranstalter füllt das Formular auf Französisch aus - in welcher Sprache wird der Entscheid zur Bewilligung ausgestellt?"
+    },
+    {
+      "id": "permits-suche",
+      "expected": ["docs/suche.md"],
+      "en": "How can case workers find all still-open permit applications for a particular square in June?",
+      "de": "Wie finden Sachbearbeitende alle noch offenen Gesuche für einen bestimmten Platz im Juni?"
+    }
+  ]
+}

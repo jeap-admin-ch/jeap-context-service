@@ -1,0 +1,126 @@
+{
+  "repository": "eval-platform",
+  "language": "en",
+  "questions": [
+    {
+      "id": "platform-role-concept",
+      "expected": ["docs/role-concept.md", "src/main/java/org/example/platform/security/RoleVerifier.java"],
+      "en": "What is the difference between user roles and business partner roles, and how are the access tokens signed?",
+      "de": "Was ist der Unterschied zwischen Benutzerrollen und Geschäftspartnerrollen, und wie werden die Access Tokens signiert?"
+    },
+    {
+      "id": "platform-client-credentials",
+      "expected": ["docs/client-credentials.md"],
+      "en": "My background job needs to call another service's API without any logged-in user. How does it get a token, and is it reused?",
+      "de": "Mein Hintergrundjob muss die API eines anderen Services ohne angemeldeten Benutzer aufrufen. Wie kommt er zu einem Token, und wird es wiederverwendet?"
+    },
+    {
+      "id": "platform-tls",
+      "expected": ["docs/tls.md"],
+      "en": "Outgoing HTTPS calls to an external partner API fail during the handshake. How do I make my service accept their certificate authority?",
+      "de": "Ausgehende HTTPS-Aufrufe an die API eines externen Partners scheitern beim Handshake. Wie bringe ich meinen Service dazu, dessen Zertifizierungsstelle zu akzeptieren?"
+    },
+    {
+      "id": "platform-transactional-outbox",
+      "expected": ["docs/transactional-outbox.md", "src/main/java/org/example/platform/outbox/OutboxRelay.java"],
+      "en": "How can I make sure an event is published only if my database change was actually committed, and never lost?",
+      "de": "Wie stelle ich sicher, dass ein Event nur publiziert wird, wenn meine Datenbankänderung wirklich committet wurde, und dass es nie verloren geht?"
+    },
+    {
+      "id": "platform-sequential-inbox",
+      "expected": ["docs/sequential-inbox.md"],
+      "en": "Related events reach my consumer out of order. How do I declare which ones have to be processed before the others?",
+      "de": "Zusammengehörende Events kommen bei meinem Consumer in falscher Reihenfolge an. Wie lege ich fest, welche vor den anderen verarbeitet werden müssen?"
+    },
+    {
+      "id": "platform-error-handling",
+      "expected": ["docs/error-handling.md"],
+      "en": "A listener keeps failing on some messages. Where can operations inspect them and replay them once the bug is fixed?",
+      "de": "Ein Listener scheitert immer wieder an gewissen Nachrichten. Wo kann der Betrieb sie anschauen und nach dem Bugfix nochmals einspielen?"
+    },
+    {
+      "id": "platform-message-contracts",
+      "expected": ["docs/message-contracts.md"],
+      "en": "I want to add a field to an event that other teams consume. Which changes are allowed without breaking their consumers?",
+      "de": "Ich möchte einem Event, das andere Teams konsumieren, ein Feld hinzufügen. Welche Änderungen sind erlaubt, ohne dass ihre Consumer kaputtgehen?"
+    },
+    {
+      "id": "platform-idempotency",
+      "expected": ["docs/idempotency.md"],
+      "en": "My listener sometimes handles the same event twice and creates two invoices. How do I prevent that?",
+      "de": "Mein Listener verarbeitet manchmal dasselbe Event zweimal und erstellt zwei Rechnungen. Wie verhindere ich das?"
+    },
+    {
+      "id": "platform-audit-log",
+      "expected": ["docs/audit-log.md"],
+      "en": "Years later we must be able to prove who approved a change. How do I record such actions, and how long are they kept?",
+      "de": "Wir müssen noch Jahre später nachweisen können, wer eine Änderung freigegeben hat. Wie zeichne ich solche Aktionen auf, und wie lange werden sie aufbewahrt?"
+    },
+    {
+      "id": "platform-encryption",
+      "expected": ["docs/encryption.md"],
+      "en": "How do I store personal data encrypted in my database without a remote call to the key server for every single value?",
+      "de": "Wie speichere ich Personendaten verschlüsselt in meiner Datenbank, ohne für jeden einzelnen Wert den Key-Server aufrufen zu müssen?"
+    },
+    {
+      "id": "platform-database-migrations",
+      "expected": ["docs/database-migrations.md"],
+      "en": "How do I rename a database column without breaking the old instances that still run while the new version rolls out?",
+      "de": "Wie benenne ich eine Datenbankspalte um, ohne die alten Instanzen kaputt zu machen, die während des Rollouts der neuen Version noch laufen?"
+    },
+    {
+      "id": "platform-observability",
+      "expected": ["docs/observability.md"],
+      "en": "Which conditions in our services justify notifying the on-call engineer, and why is high CPU usage alone not one of them?",
+      "de": "Welche Zustände unserer Services rechtfertigen es, die Pikett-Person zu benachrichtigen, und warum gehört hohe CPU-Last allein nicht dazu?"
+    },
+    {
+      "id": "platform-logging",
+      "expected": ["docs/logging.md"],
+      "en": "I need more detailed log output from one package in production for a while. Can I raise the verbosity without redeploying?",
+      "de": "Ich brauche in der Produktion für eine Weile ausführlichere Log-Ausgaben eines Packages. Kann ich die Ausführlichkeit ohne neues Deployment erhöhen?"
+    },
+    {
+      "id": "platform-health-checks",
+      "expected": ["docs/health-checks.md"],
+      "en": "During a short database outage the platform restarted all our containers at once. What did we configure wrong?",
+      "de": "Bei einem kurzen Datenbankausfall hat die Plattform alle unsere Container gleichzeitig neu gestartet. Was haben wir falsch konfiguriert?"
+    },
+    {
+      "id": "platform-deployment",
+      "expected": ["docs/deployment.md"],
+      "en": "When a new version replaces the old replicas, some requests get errors. How does a replica stop without dropping them?",
+      "de": "Wenn eine neue Version die alten Instanzen ablöst, gibt es bei einigen Requests Fehler. Wie fährt eine Instanz herunter, ohne laufende Requests abzubrechen?"
+    },
+    {
+      "id": "platform-configuration",
+      "expected": ["docs/configuration.md"],
+      "en": "Why does my service refuse to start when the central settings server is unreachable, instead of just using its defaults?",
+      "de": "Warum startet mein Service nicht, wenn der zentrale Konfigurationsserver nicht erreichbar ist, statt einfach mit den Standardwerten zu laufen?"
+    },
+    {
+      "id": "platform-rest-api-guidelines",
+      "expected": ["docs/rest-api-guidelines.md"],
+      "en": "What format should error responses of my HTTP endpoints have, and which status code fits a broken business rule?",
+      "de": "Welches Format sollen Fehlerantworten meiner HTTP-Endpunkte haben, und welcher Statuscode passt bei einer verletzten Geschäftsregel?"
+    },
+    {
+      "id": "platform-scheduling",
+      "expected": ["docs/scheduling.md"],
+      "en": "Our nightly report is produced by every instance of the service, so recipients get it several times. How do I avoid that?",
+      "de": "Unser nächtlicher Report wird von jeder Instanz des Services erzeugt, darum erhalten ihn die Empfänger mehrfach. Wie vermeide ich das?"
+    },
+    {
+      "id": "platform-feature-flags",
+      "expected": ["docs/feature-flags.md"],
+      "en": "How can I make a new function available to a handful of customers first, and switch it off quickly if problems show up?",
+      "de": "Wie kann ich eine neue Funktion zuerst nur einer Handvoll Kunden zur Verfügung stellen und sie bei Problemen schnell wieder abschalten?"
+    },
+    {
+      "id": "platform-document-archive",
+      "expected": ["docs/document-archive.md"],
+      "en": "Signed contracts produced by our service must be kept for ten years. Where do I store them, and how do I retrieve one later?",
+      "de": "Unterschriebene Verträge aus unserem Service müssen zehn Jahre aufbewahrt werden. Wo lege ich sie ab, und wie rufe ich später einen davon wieder ab?"
+    }
+  ]
+}

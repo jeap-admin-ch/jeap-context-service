@@ -262,9 +262,11 @@ word's length. Trigrams only find the candidates: a swap of two letters in a sho
 (`sequentail` and `sequential` have a similarity of 0.47). What decides is the edit distance, a swap of two
 neighbouring letters counting as one edit - at most one edit for a word of up to eight characters, two for a longer
 one; of the candidates within it the closest wins, then the most common. A replacement takes the word's place in the
-lexical search and in the text the semantic search embeds; an addition goes into the lexical search only, and the
-embedded text keeps the word as written. The named files and mentions are looked up as the query was written: that
-list counts twice, and a guess must not decide it. Corrections are logged at `DEBUG` (`TypoCorrection`).
+lexical search and, with a model of one language, in the text the semantic search embeds; a model of several
+languages (`jeap.context.embedding.languages`) embeds the query as written, since such a word is more likely one of
+another language than a typo. An addition goes into the lexical search only, and the embedded text keeps the word as
+written. The named files and mentions are looked up as the query was written: that list counts twice, and a guess
+must not decide it. Corrections are logged at `DEBUG` (`TypoCorrection`).
 
 `pg_trgm` is optional. The schema migration tries to create it and goes on if it cannot; the trigram index is
 created at runtime, at startup and after every count of the terms, once the extension is there

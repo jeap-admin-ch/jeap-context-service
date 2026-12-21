@@ -60,8 +60,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/repositories/indexi
 
 A forced run indexes the commit even if it is already indexed, and parses and embeds every file again instead of
 taking unchanged files over from the previous revision. Use it to rebuild a suspect index.
-The service detects changes to the bundled model, tokenizer, token limit or chunking configuration and rebuilds
-affected revisions on the next run. A custom embedding implementation can supply its identity through `EmbeddingIdentity`.
+The service detects changes to the model, its tokenizer, token limit, pooling or passage prefix, and to the
+chunking configuration, and rebuilds affected revisions on the next run (see
+[Switch the embedding model](#switch-the-embedding-model)). A custom embedding implementation can supply its
+identity through `EmbeddingIdentity`.
 
 A forced request for a repository whose run still waits in the queue makes that run a forced one (`ALREADY_QUEUED`).
 One for a repository being indexed answers `ALREADY_RUNNING` and leaves the run as it is: request it again once the
@@ -152,6 +154,24 @@ are embedded, unchanged ones are taken over with their embeddings. To apply the 
 scheduled run, [index all repositories](#index-all-repositories). The same holds after an upgrade of the service
 that changes chunking, classification or the term extraction.
 
+## Switch the embedding model
+
+For example to granite-embedding-107m-multilingual, so that German and English questions find content in both
+languages ([Configuration](configuration.md#embedding-model) has its settings):
+
+1. Unpack the model's artifact into an image layer of the instance
+   ([jEAP Embedding Models: getting started](https://github.com/jeap-admin-ch/jeap-embedding-models/blob/main/docs/getting-started.md))
+   and set the SHA-256 of its files in the configuration: the startup fails on other files.
+2. Give the instance the memory the model needs outside the Java heap. A model of other dimensions than the database
+   column fails the startup; it needs a schema change first.
+3. Deploy. Queries are embedded with the new model at once; until a repository's next run they are compared with
+   the vectors of the old one, so its semantic results are poor in the meantime. Keyword and exact matches are not
+   affected.
+4. [Index all repositories](#index-all-repositories) right after the deployment. No file is reused from a revision
+   of the old model: the run takes as long as building the index from scratch, and the database holds the old and
+   the new revision of a repository until the new one is published.
+5. Follow the runs in the [status](#read-the-status).
+
 ## When a run fails
 
 `lastRunOutcome` in the status, and the tag `outcome` of `jeap.context.runs`, say how the last run ended. Whatever
@@ -202,6 +222,22 @@ off with `schedule: "-"` and index through the API only (see [Configuration](con
 - [Observability](observability.md) - the meters and log lines of runs and discoveries, and what to alarm on
 - [Security](security.md) - the roles of the REST API
 - [Architecture](architecture.md#repository-catalog) - how the catalog, discovery and removal work
+
+## Upgrade from 2.0.0 to 3.0.0
+
+3.0.0 takes the default model all-MiniLM-L6-v2 from its jEAP artifact instead of LangChain4j's jar. The files differ,
+so every instance on the default model embeds all its content again once. An instance that switches to another
+model with this upgrade embeds it only once: follow [Switch the embedding model](#switch-the-embedding-model) instead.
+
+1. Remove the settings of the default model, if the instance has any: `jeap.context.embedding.model-sha256` and
+   `jeap.context.embedding.tokenizer-sha256`, and the former locations `classpath:all-minilm-l6-v2.onnx` and
+   `classpath:all-minilm-l6-v2-tokenizer.json`. With them, the startup fails.
+2. Give the database the headroom for two revisions of each repository: it holds the old and the new revision of a
+   repository until the new one is published.
+3. Deploy, then [index all repositories](#index-all-repositories) right away. The run takes as long as building the
+   index from scratch; until a repository is indexed again, its semantic results are poor. Keyword and exact matches
+   are not affected.
+4. Follow the runs in the [status](#read-the-status).
 
 ## Upgrade from 0.1.0 to 0.2.0
 

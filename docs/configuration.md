@@ -395,22 +395,74 @@ jeap:
 ## Embedding model
 
 The service computes embeddings locally on the CPU with an ONNX sentence-transformer. By default it is
-all-MiniLM-L6-v2 **from the classpath** - the jar `dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2` is a
-dependency, used for its model files only - so nothing is downloaded at runtime and the model version is the
-dependency's version.
+all-MiniLM-L6-v2 **from the classpath** - the artifact `ch.admin.bit.jeap:jeap-embedding-model-all-minilm-l6-v2` of
+[jEAP Embedding Models](https://github.com/jeap-admin-ch/jeap-embedding-models) is a dependency - so nothing is
+downloaded at runtime and the model version is the dependency's version.
 
 | Property                                   | Default                                     | Description                                                           |
 |--------------------------------------------|---------------------------------------------|-----------------------------------------------------------------------|
-| `jeap.context.embedding.model-uri`        | `classpath:all-minilm-l6-v2.onnx`           | Location of the ONNX model (`classpath:`, `file:`)          |
-| `jeap.context.embedding.tokenizer-uri`    | `classpath:all-minilm-l6-v2-tokenizer.json` | Location of `tokenizer.json`                                          |
+| `jeap.context.embedding.model-uri`        | `classpath:all-minilm-l6-v2/model.onnx`     | Location of the ONNX model (`classpath:`, `file:`)          |
+| `jeap.context.embedding.tokenizer-uri`    | `classpath:all-minilm-l6-v2/tokenizer.json` | Location of `tokenizer.json`                                          |
 | `jeap.context.embedding.model-sha256`     | -                                           | If set, the model must have this SHA-256; the startup fails otherwise |
 | `jeap.context.embedding.tokenizer-sha256` | -                                           | The same for the tokenizer                                            |
-| `jeap.context.embedding.dimensions`       | `384`                                       | Must match the database schema (`vector(384)`)                        |
+| `jeap.context.embedding.dimensions`       | `384`                                       | Dimensions of the model's vectors; must match the model and the database schema (`vector(384)`) |
 | `jeap.context.embedding.max-tokens`       | `256`                                       | Longer inputs are truncated                                           |
 | `jeap.context.embedding.threads`          | all processors                              | Threads ONNX Runtime computes one batch with                          |
+| `jeap.context.embedding.query-prefix`     | none                                        | Put in front of a search query before it is embedded, for a model trained with one (multilingual-e5: `"query: "`) |
+| `jeap.context.embedding.passage-prefix`   | none                                        | Put in front of every indexed chunk before it is embedded (multilingual-e5: `"passage: "`) |
+| `jeap.context.embedding.languages`        | `en`                                        | The languages the model understands, as two-letter ISO 639-1 codes; the descriptions of `query_codebase` and `search_documentation` name them. With more than one, the semantic search embeds the query as written, without the typo correction: list only languages the model really understands |
+| `jeap.context.embedding.pooling`          | `mean`                                      | How the model makes one vector of its token embeddings, as it was trained: `mean` or `cls` (the first token) |
 
-`classpath:` and `file:` models are read into memory at startup; another model can be baked into an instance's image
-and configured with `file:` URIs. Package alternative models before deployment. The service identifies model and tokenizer bytes by SHA-256.
+`classpath:` and `file:` models are read into memory at startup. Another model is unpacked from its artifact into an
+image layer of the instance and configured with `file:` URIs
+([jEAP Embedding Models: getting started](https://github.com/jeap-admin-ch/jeap-embedding-models/blob/main/docs/getting-started.md)).
+The service identifies model and tokenizer bytes by SHA-256.
+
+Any ONNX export of a sentence-transformer fits whose first output is the embedding of each token, as in the exports
+of all-MiniLM-L6-v2, multilingual-e5, paraphrase-multilingual-MiniLM and granite-embedding. Its `1_Pooling/config.json` tells the pooling: `pooling_mode_mean_tokens` is `mean`,
+`pooling_mode_cls_token` is `cls`. Quote a prefix in YAML, its trailing space is part of it.
+
+**Changing the model.** The startup fails if the model's vectors do not have `dimensions` dimensions, or if
+`dimensions` is not that of the database column (`chunk.embedding`): a model of another size needs a schema change
+first. The model, its tokenizer, `max-tokens`, `dimensions`, the pooling and the passage prefix make up the
+fingerprint each revision is indexed with. After a change, the next run - the nightly one, or
+`POST /api/repositories/indexing` - indexes every repository again and embeds every file anew: no file is reused
+from a revision embedded by another model. The first run after a change takes as long as building the index from
+scratch. Until a repository's new revision is published, its previous one answers queries: its keyword and exact
+matches are unaffected, but its vectors come from the old model while queries are embedded with the new one, so its
+semantic results are poor until then. Index all repositories right after the switch
+([Operations](operations.md#switch-the-embedding-model)). The query prefix changes no stored vector; it takes effect
+at once.
+
+**A multilingual model.** all-MiniLM-L6-v2 understands English only: a German question and German content end up
+in different places of its vector space. For an index with content or questions in German, use
+granite-embedding-107m-multilingual (Apache 2.0 licence). Of the models compared in the
+[Design rationale](design-rationale.md#multilingual-search), it is the only one that finds content across languages
+and keeps the quality of English questions on English content. It has the same 384 dimensions, so the schema stays
+as it is. Its artifact `ch.admin.bit.jeap:jeap-embedding-model-granite-embedding-107m-multilingual` holds the files
+of a pinned revision: unpack it into an image layer of the instance
+([jEAP Embedding Models: getting started](https://github.com/jeap-admin-ch/jeap-embedding-models/blob/main/docs/getting-started.md))
+and configure it:
+
+```yaml
+jeap:
+  context:
+    embedding:
+      model-uri: file:/models/granite-embedding-107m-multilingual/model.onnx
+      model-sha256: 387e6f91dce3c651cb3dc06661d74fb1d3947f20ed9c3ecf49d2b3b77086b954
+      tokenizer-uri: file:/models/granite-embedding-107m-multilingual/tokenizer.json
+      tokenizer-sha256: 7fc9e475f2ac473f070052d92b0c46ec2b91d9cd672935feb6fd837a65d33f78
+      pooling: cls
+      languages: [en, de]
+```
+
+The model needs about 850 MB of memory outside the Java heap, against about 290 MB for the default model, and at
+startup the heap holds its 428 MB file once. It indexes about 16% fewer chunks per second. English and German are
+the languages it was evaluated with. Its model card names ten more, among them French and Italian: list a language
+in `languages` only after checking the search in it.
+
+The keyword search does not depend on the model: it matches the words of a query as they are written in the
+content, in the content's language - nothing is translated.
 
 **Threads.** By default the model computes with as many threads as the JVM sees processors - in a container its CPU
 limit, e.g. the 4 vCPUs of an ECS task. ONNX Runtime itself would take one thread per physical core, which on Fargate
@@ -427,7 +479,7 @@ is half the vCPUs and left the other half idle while indexing. The thread count 
 | `jeap.context.search.max-read-lines`           | `2000`  | Upper bound of the lines one `read_file` call returns                                                                                                |
 | `jeap.context.search.common-term-percent`      | `10`    | A query term in more than this percentage of all indexed chunks is left out of the keyword search; 1 to 100, 100 keeps every term                    |
 | `jeap.context.search.max-lexical-terms`        | `12`    | Upper bound of the terms of one keyword search, the rarest first; at least 1                                                                         |
-| `jeap.context.search.typo-tolerance`           | `true`  | Replace a query word no chunk contains with the closest indexed term (`sequentail` with `sequential`); needs `pg_trgm`                               |
+| `jeap.context.search.typo-tolerance`           | `true`  | Replace a query word no chunk contains with the closest indexed term (`sequentail` with `sequential`); needs `pg_trgm`. With a model of several languages only in the keyword search: the semantic search embeds the query as written |
 | `jeap.context.search.typo-max-word-chunks`     | `3`     | A query word in at most this many chunks may be a typo too; its correction is searched together with it. 0 to 20, 0 only for words no chunk contains |
 | `jeap.context.search.typo-min-frequency-ratio` | `20`    | A word some chunks contain is corrected only to a term in at least this many times as many chunks; at least 2                                        |
 

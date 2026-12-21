@@ -52,9 +52,9 @@ class ModelResourcesTest {
 
     @Test
     void defaultModel_isOnTheClasspath() {
-        byte[] tokenizer = ModelResources.read(loader, "classpath:all-minilm-l6-v2-tokenizer.json",
-                "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0");
+        byte[] tokenizer = ModelResources.read(loader, "classpath:all-minilm-l6-v2/tokenizer.json",
+                "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037");
 
-        assertThat(tokenizer).hasSize(711_661);
+        assertThat(tokenizer).hasSize(466_247);
     }
 }

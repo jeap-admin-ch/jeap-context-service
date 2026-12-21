@@ -2,6 +2,7 @@ package ch.admin.bit.jeap.context.domain.search;
 
 import ch.admin.bit.jeap.context.domain.IndexingProperties;
 import ch.admin.bit.jeap.context.domain.catalog.RepositoryCatalog;
+import ch.admin.bit.jeap.context.domain.indexing.EmbeddingIdentity;
 import ch.admin.bit.jeap.context.domain.port.ChunkRetrieval;
 import ch.admin.bit.jeap.context.domain.port.ChunkRetrieval.TermFrequencies;
 import ch.admin.bit.jeap.context.domain.port.IndexingMetrics;
@@ -20,10 +21,10 @@ import java.util.Set;
  * ({@link LexicalTerms}).
  * <p>
  * A word of the query that no chunk contains is first replaced with the indexed term it was most likely meant to be
- * ({@link TypoCorrection}), for the keyword search and in the text the semantic search embeds; a word that only a few
- * chunks contain is searched for together with a much more common term it was probably meant to be, by the keyword
- * search only. The files the query names are looked up as it was written: that list counts twice in the fusion, and a
- * guess must not decide it.
+ * ({@link TypoCorrection}), for the keyword search and - with a model of one language - in the text the semantic search
+ * embeds; a model of several languages embeds the query as written. A word that only a few chunks contain is searched
+ * for together with a much more common term it was probably meant to be, by the keyword search only. The files the
+ * query names are looked up as it was written: that list counts twice in the fusion, and a guess must not decide it.
  * <p>
  * <b>Test code</b> is left out of every result list unless the query is about testing
  * ({@link SearchQuery#aboutTesting()}), the caller asks for it, or the filters ask for a content kind. Then the results
@@ -39,6 +40,7 @@ public class HybridSearchService {
 
     private final ChunkRetrieval retrieval;
     private final EmbeddingModel embeddingModel;
+    private final EmbeddingIdentity embeddingIdentity;
     private final IndexingMetrics metrics;
     private final RepositoryCatalog catalog;
     private final IndexingProperties.Search limits;
@@ -48,6 +50,7 @@ public class HybridSearchService {
                                IndexingProperties properties, RepositoryCatalog catalog) {
         this.retrieval = retrieval;
         this.embeddingModel = embeddingModel;
+        this.embeddingIdentity = EmbeddingIdentity.of(embeddingModel);
         this.metrics = metrics;
         this.catalog = catalog;
         this.limits = properties.search();
@@ -83,7 +86,7 @@ public class HybridSearchService {
                 : LexicalTerms.select(corrections.terms(queryTerms), corrections.frequencies(frequencies),
                 limits.commonTermPercent(), limits.maxLexicalTerms());
         long termsChosen = System.nanoTime();
-        float[] vector = embeddingModel.embed(corrections.text(query));
+        float[] vector = embeddingModel.embed(embeddingIdentity.query(embeddedText(query, corrections)));
         long embedded = System.nanoTime();
         List<SearchHit> semantic = retrieval.semantic(vector, searched, candidates);
         List<SearchHit> repositorySemantic = repositoryFilters == null ? List.of()
@@ -132,6 +135,17 @@ public class HybridSearchService {
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    /**
+     * The text the semantic search embeds. A word no chunk contains is replaced with the indexed term it was most
+     * likely meant to be - unless the model understands several languages: then such a word is more likely one of
+     * another language than the content's, which the model understands as written, while the closest indexed term
+     * only looks like it (a German {@code Frist}, a deadline, is not an English {@code first}). The keyword search gets
+     * the correction either way.
+     */
+    private String embeddedText(String query, TypoCorrection.Corrections corrections) {
+        return embeddingIdentity.languages().size() > 1 ? query : corrections.text(query);
     }
 
     /**

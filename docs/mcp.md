@@ -65,8 +65,13 @@ search of the same queries. The metric `jeap.context.search{phase="tests_hint"}`
  "topTestFiles": [{"repository": "jeap-messaging", "filePath": "src/test/java/.../SequentialInboxIT.java"}]}
 ```
 
-The indexed content is English, and so is the embedding model: ask in English for the best results. The tool
-descriptions say so.
+**Languages.** The descriptions of `query_codebase` and `search_documentation` name the languages the semantic search
+understands - those of the instance's embedding model (`jeap.context.embedding.languages`, see
+[Configuration](configuration.md#embedding-model)). With the default model that is English only, and the description
+asks for questions in English. With a multilingual model a question in any of its languages finds content in any of
+them, but content in the language of the question ranks first, so the description suggests asking again in another
+language when the answer may be written in it. The keyword search matches the words of the query as they are written in the content: a German word finds
+German content only, an English word English content - nothing is translated.
 
 ### `search_documentation`
 

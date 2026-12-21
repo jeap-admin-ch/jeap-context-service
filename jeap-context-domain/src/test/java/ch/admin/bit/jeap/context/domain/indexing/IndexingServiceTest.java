@@ -32,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -401,6 +402,55 @@ class IndexingServiceTest {
         assertThat(index.abandonedWith).contains("shut down");
     }
 
+    @Test
+    void passages_areEmbeddedInTheFormTheModelExpects_withTheModelsFingerprint() {
+        PassageModel model = new PassageModel();
+        Map<String, String> all = new HashMap<>();
+        all.put("jeap.context.repositories[0].id", "repo");
+        all.put("jeap.context.repositories[0].uri", "https://example.org/repo.git");
+        IndexingProperties properties = new Binder(new MapConfigurationPropertySource(all))
+                .bindOrCreate("jeap.context", IndexingProperties.class);
+        IndexingService service = new IndexingService(properties, repository -> snapshot(1000, files(2, 100)), index,
+                model, metrics, new ChunkingStrategies(List.of(), properties.indexing().chunkSize()),
+                new SymbolExtraction(List.of()), null, new TermStatistics(index, Duration.ZERO));
+
+        assertThat(service.index(repository(), false)).isEqualTo(IndexingService.Outcome.INDEXED);
+
+        assertThat(model.embedded).hasSize(2).allSatisfy(text -> assertThat(text).startsWith("passage: src/File"));
+        assertThat(index.activeBlobsChunking).endsWith(";passage-model");
+    }
+
+    /** Embeds passages behind a marker, as multilingual-e5 expects them, and records what it embedded. */
+    private static final class PassageModel implements EmbeddingModel, EmbeddingIdentity {
+
+        private final List<String> embedded = new ArrayList<>();
+
+        @Override
+        public String fingerprint() {
+            return "passage-model";
+        }
+
+        @Override
+        public String passage(String text) {
+            return "passage: " + text;
+        }
+
+        @Override
+        public EmbeddingResponse call(EmbeddingRequest request) {
+            embedded.addAll(request.getInstructions());
+            List<Embedding> embeddings = new ArrayList<>();
+            for (int i = 0; i < request.getInstructions().size(); i++) {
+                embeddings.add(new Embedding(new float[]{1, 0}, i));
+            }
+            return new EmbeddingResponse(embeddings);
+        }
+
+        @Override
+        public float[] embed(Document document) {
+            return new float[]{1, 0};
+        }
+    }
+
     private IndexingService service(Map<String, String> settings, RepositorySnapshots.Snapshot snapshot) {
         return service(settings, snapshot, new SymbolExtraction(List.of()));
     }
@@ -540,6 +590,7 @@ class IndexingServiceTest {
         private final Map<String, String> copiedKinds = new LinkedHashMap<>();
         private final List<String> copiedWithSymbols = new ArrayList<>();
         private Map<String, String> activeBlobs = Map.of();
+        private String activeBlobsChunking;
         private ActiveRevision active;
         private String createdSelection;
         private int createdTermVersion;
@@ -619,6 +670,7 @@ class IndexingServiceTest {
 
         @Override
         public Map<String, String> activeBlobs(String repositoryId, String chunking) {
+            activeBlobsChunking = chunking;
             return activeBlobs;
         }
 
@@ -662,6 +714,11 @@ class IndexingServiceTest {
         @Override
         public boolean hasTermFrequencies() {
             return true;
+        }
+
+        @Override
+        public OptionalInt embeddingDimensions() {
+            return OptionalInt.of(384);
         }
 
         @Override

@@ -1,0 +1,61 @@
+# Profile "local": runs the service against the containers started by compose.yaml on a developer machine.
+# Plain-text console logs, no configuration service, no secret store, no TLS.
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/permit
+    username: permit
+    password: permit
+
+server:
+  port: 8080
+
+acme:
+  platform:
+    security:
+      issuer: http://localhost:8180/realms/local
+      jwks-uri: http://localhost:8180/realms/local/keys
+
+    rest-client:
+      clients:
+        pricing:
+          base-url: http://localhost:8081
+          client-secret: local-secret
+          token-uri: http://localhost:8180/realms/local/token
+        address:
+          base-url: http://localhost:8082
+
+    tls:
+      server:
+        enabled: false
+      truststore:
+        include-defaults: true
+
+    messaging:
+      schema-registry:
+        url: http://localhost:8085
+        auto-register: true
+      error-handling:
+        retry:
+          max-attempts: 2
+
+    crypto:
+      kms:
+        url: http://localhost:8090
+
+    tracing:
+      enabled: false
+
+    config:
+      fail-fast: false
+      server-url: ""
+
+    secrets:
+      store-url: ""
+
+    features:
+      flags:
+        online-payment:
+          enabled: true
+
+    archive:
+      url: http://localhost:8095

@@ -21,6 +21,10 @@ architecture rules and the design decisions.
 - Behind a proxy, set `https_proxy` (and `no_proxy`) in the environment as for curl or git. `EnvironmentProxy`
   passes them on to the JVM, which does not read these variables itself.
 - `BitbucketSmokeTest` runs against a real Bitbucket server only with `-Dbitbucket.smoke=true` (see its Javadoc).
+- `EmbeddingEvaluationIT` runs only with `-Dembedding.evaluation=true`
+  (`./mvnw verify -pl jeap-context-web -Dit.test=EmbeddingEvaluationIT -Dembedding.evaluation=true`). It downloads
+  the candidate models once into `~/.cache/jeap-context-service/models` and writes
+  `target/embedding-evaluation/report.md`.
 - To run the application from the IDE, `compose.yaml` starts PostgreSQL with pgvector, and
   [docs/getting-started.md](docs/getting-started.md) shows a complete local setup.
 
@@ -71,11 +75,15 @@ Ports and adapters, one auto-configuration per module. The full rules are in "Ru
 
 ## Tests
 
-- Unit tests are `*Test`. All ITs (`*IT`) live in `jeap-context-web`. Except `RealRepositorySmokeIT` and
-  `AnonymousMcpIT`, they extend `IndexingIntegrationTestBase`: one shared context, pgvector container and set of
+- Unit tests are `*Test`. All ITs (`*IT`) live in `jeap-context-web`. Except `RealRepositorySmokeIT`,
+  `AnonymousMcpIT` and `EmbeddingEvaluationIT` (its own context and database, to switch the embedding model), they
+  extend `IndexingIntegrationTestBase`: one shared context, pgvector container and set of
   fixture repositories (`Fixtures`, real Git repositories cloned over `file://`), the deterministic
   `HashingEmbeddingModel`, and really signed tokens from the MCP starter's test support.
 - A test that changes a fixture repository uses its own (see `IndexLifecycleIT`).
 - The sources are discovered from stand-ins for the GitHub API and a Bitbucket server (`GitHubStub`,
   `BitbucketStub`, repositories in `DiscoveryFixtures`). A test that changes their answer restores it (see
   `RepositoryDiscoveryIT`, `BitbucketDiscoveryIT`).
+- Measure a change to the embedding model, its inputs or the ranking with `EmbeddingEvaluationIT`, on the bilingual
+  set in `jeap-context-web/src/test/resources/embedding-evaluation/`. Its content is fictional and, apart from the
+  German strings of a few tests, the only German in the repository (its `README.md` says why).

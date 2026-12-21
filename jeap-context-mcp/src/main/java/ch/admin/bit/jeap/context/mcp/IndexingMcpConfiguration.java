@@ -1,5 +1,8 @@
 package ch.admin.bit.jeap.context.mcp;
 
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Bean;
@@ -12,6 +15,12 @@ import org.springframework.core.env.Environment;
 @AutoConfiguration
 @Import({IndexingTools.class, NavigationTools.class})
 public class IndexingMcpConfiguration {
+
+    /** Fills in the languages of the embedding model where the tool descriptions name them. */
+    @Bean
+    static BeanPostProcessor searchLanguages(ObjectProvider<EmbeddingModel> embeddingModel) {
+        return new SearchLanguages(embeddingModel);
+    }
 
     @Bean
     Boolean contextAnonymousAccess(Environment environment) {

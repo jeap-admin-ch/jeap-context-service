@@ -69,6 +69,7 @@ public class IndexingService {
     private final RepositorySnapshots snapshots;
     private final IndexRepository index;
     private final EmbeddingModel embeddingModel;
+    private final EmbeddingIdentity embeddingIdentity;
     private final String embeddingFingerprint;
     private final IndexingMetrics metrics;
     private final ChunkingStrategies chunking;
@@ -88,8 +89,8 @@ public class IndexingService {
         this.snapshots = snapshots;
         this.index = index;
         this.embeddingModel = embeddingModel;
-        this.embeddingFingerprint = embeddingModel instanceof EmbeddingIdentity model
-                ? model.fingerprint() : embeddingModel.getClass().getName();
+        this.embeddingIdentity = EmbeddingIdentity.of(embeddingModel);
+        this.embeddingFingerprint = embeddingIdentity.fingerprint();
         this.metrics = metrics;
         this.chunking = chunking;
         this.symbolExtraction = symbolExtraction;
@@ -388,9 +389,9 @@ public class IndexingService {
             }
             stopIfAsked();
             // The path and the heading path are embedded with the content: they often say what it is about.
-            List<String> texts = pending.stream().map(p -> p.path() + "\n"
+            List<String> texts = pending.stream().map(p -> embeddingIdentity.passage(p.path() + "\n"
                     + (p.chunk().headingPath() == null ? "" : p.chunk().headingPath() + "\n")
-                    + p.chunk().content()).toList();
+                    + p.chunk().content())).toList();
             long started = System.nanoTime();
             List<float[]> embeddings = phases.time(Phase.EMBED, () -> embeddingModel.embed(texts));
             metrics.chunksEmbedded(repository.id(), repository.corpus(), texts.size(), Duration.ofNanos(System.nanoTime() - started));
