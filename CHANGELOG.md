@@ -3,6 +3,11 @@
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-30
+
+### Dependencies
+- **ch.admin.bit.jeap:jeap-spring-boot-parent**: 44.2.0 → 44.5.0 (minor)
+
 ## [3.1.0] - 2026-12-23
 
 ### Dependencies
